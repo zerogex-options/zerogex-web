@@ -9,6 +9,10 @@ part of his strategy around it. A friend who uses Quant Data heard that options
 data has to cost "$20k or even $200k" to be reliable. He isn't switching; he
 wants to know what that means and whether it's true.
 
+> **Status:** sent Sat Nov 28. He wrote back at 16:34 to say thanks; see
+> "Follow-up" at the end. No reply needed. An optional short one, asking to
+> quote him, is drafted there.
+
 ## The read
 
 - **Nothing to fix, nothing to sell.** A happy customer asking out of
@@ -106,3 +110,51 @@ Founder, ZeroGEX
   (https://zerogex.io/methodology), under "Aggressor classification".
 - **"What data does Quant Data use?"** Don't guess. Point him to their help
   center.
+
+## Follow-up: his thanks (Sat Nov 28, 16:34)
+
+> Thank you so much for taking the time to explain all of this. I really
+> appreciate it!
+>
+> Just to clarify, nothing has seemed off to me with ZeroGEX at all. Someone
+> simply mentioned those expensive data feeds to me, and I got curious. I
+> figured it would be better to ask you directly, since you understand this
+> much better than he does.
+>
+> Your explanation cleared things up for me, and I genuinely appreciate your
+> transparency and willingness to help.
+>
+> I'm really happy with ZeroGEX and definitely plan to keep using it as part
+> of my trading strategy.
+>
+> Thanks again for everything, Michael.
+
+- **Nothing in it needs an answer.** It closes the thread.
+- **If you reply, the one thing worth adding is asking to quote him.** His
+  first email is a ready-made testimonial, and the site still has none. It's
+  the same ask Bryan got on Nov 9: first name only, and the exact words
+  quoted, so he knows what he's agreeing to. Delete that paragraph if you'd
+  rather not ask.
+- **No referral link.** Unlike Gregory (Nov 18), he isn't telling friends,
+  and the friend he mentioned is the one who doubted the data.
+- **If he says yes, confirm the name before it goes on the site.** His
+  address reads ivan_filip and neither email is signed. Save his reply; with
+  no testimonials section yet, there's nothing to update today. That can wait.
+
+### Optional reply
+
+Same thread. Skip it if you'd rather let the thread end on his thanks.
+
+```
+Hi Filip,
+
+Thank you, I'm really glad it helped, and it's great to hear you're sticking with ZeroGEX.
+
+One small ask: would you mind if I quoted you, with your first name only? Just this: "ZeroGEX has helped me a lot with my trading. I've actually built a big part of my strategy around it." A few words from a real member go further than anything I could write myself.
+
+Either way, happy trading, and thanks again.
+
+Best,
+Michael
+Founder, ZeroGEX
+```
