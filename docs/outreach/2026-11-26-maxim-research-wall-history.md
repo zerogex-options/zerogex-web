@@ -17,10 +17,10 @@ and for the format, usage and attribution terms. He'll publish methodology and
 aggregate results (negatives included) with attribution and a link, and won't
 republish the data, sell signals or build a competing service.
 
-> **Status:** first reply sent Nov 27, Stripe code `ZGXRESEARCH` created.
-> He answered the same day with two new questions. The follow-up (bottom of
-> this note) answers those plus the two owed points. Confirmed in zerogex-oa
-> Nov 28; ready to send.
+> **Status:** both replies sent (Nov 27 and Nov 28). Stripe code
+> `ZGXRESEARCH` created; it works from Dec 2. Nothing owed. Next move is his:
+> redeeming the code, questions from his pull, or the draft study (see "If he
+> replies").
 
 ## The read
 
