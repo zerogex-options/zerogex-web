@@ -16,9 +16,11 @@ to a promotional-products catalog. Nothing says what he trades.
 > back that he trades ES and asked whether the levels are converted for it
 > (second draft, "Follow-up: he trades ES"; not recorded as sent). By Sat
 > Nov 28 he had written again in a new thread, "INDICATOR FOR NINJA": he has
-> our NinjaTrader indicator and can't find where to paste it. That draft
-> ("Follow-up: where to paste the NinjaTrader indicator", at the end) is
-> unsent.
+> our NinjaTrader indicator and can't find where to paste it. Account check
+> passed (`tier` is `pro`) and that reply went out as drafted. He answered
+> that he got "a lot of errors" and will wait until Monday to talk to
+> NinjaTrader. That draft ("Follow-up: a lot of errors after compiling", at
+> the end) is unsent.
 
 ## The read
 
@@ -354,3 +356,79 @@ Founder, ZeroGEX
   into the indicator's settings again.
 - **Nothing to download, or no API Access section on his Account page.** He
   isn't on Pro after all. Same answer as a failed check above.
+
+## Follow-up: a lot of errors after compiling (received by Sat Nov 28)
+
+Same thread ("Re: INDICATOR FOR NINJA"), no screenshot:
+
+> I have to wait until Monday; there are a lot of errors that I need to talk
+> to Ninja. Thanks.
+
+### The read
+
+- **Don't let him wait on NinjaTrader for something we can read today.** The
+  error list names the file behind each error, and the two likeliest causes
+  look different in it, so a screenshot settles it. If the errors are in our
+  file, they're ours to fix, and Monday would be a wasted wait.
+- **Likeliest: the starter code is still in the file next to ours.** Pasting
+  without selecting all first leaves two `ZeroGexGammaLevels` classes and two
+  sets of `using` lines in one file, and that one slip throws dozens of
+  errors: "already contains a definition for 'ZeroGexGammaLevels'", "already
+  defines a member called 'OnStateChange'", "A using clause must precede all
+  other elements". Given the paste trouble before, it's the first suspect.
+  The draft gives him the fix: empty the file, paste once, save, compile.
+- **Also likely: other broken scripts on his machine.** NinjaTrader compiles
+  every NinjaScript file together, so one broken indicator from anywhere stops
+  all of them, ours included. The errors then name other files, and that is
+  something NinjaTrader's support can help with.
+- **Our file is unlikely to be the cause, but it isn't proven.** v2.3
+  compiled on a real install: the archive in `assets/ninjatrader/` holds
+  exactly the v2.3 source (commit `4a1e08ab`), exported from NinjaTrader
+  8.1.7.2 on Sep 20. The page now serves v2.4 (Oct 13, the Expiration
+  setting, `8558dbd5`), and nothing on record shows anyone compiling it. Its
+  additions read clean: every helper it calls exists with a matching
+  signature, no new names clash, braces balance, and the whole file uses no
+  syntax newer than C# 5, so even an old NinjaTrader would accept it.
+- **Nothing to fix yet.** Wait for the screenshot. Errors in
+  `ZeroGexGammaLevels` that aren't the duplicate kind would be the first sign
+  that v2.4 itself is broken.
+- **One line on the dashboard.** He's paying for Pro and can't use the part
+  he bought it for yet. The same ES levels are on his dashboard meanwhile.
+
+### Draft
+
+Reply in the same thread.
+
+Hi Joaquin,
+
+Before you wait on NinjaTrader, could you send me a screenshot of that error list? It shows what's wrong, and if the errors come from our indicator, they're mine to fix, not NinjaTrader's.
+
+If you'd like to look first, the list says which file each error comes from:
+
+1. If they're in ZeroGexGammaLevels, the likeliest cause is the sample code still sitting in there next to ours. Open ZeroGexGammaLevels in the NinjaScript Editor (under Indicators, if it isn't still open), click in the code, and press Ctrl+A and then Delete so the window is empty. Paste our code with Ctrl+V (copy it from Notepad again first if you've copied anything since), then press Ctrl+S and F5.
+
+2. If they're in other files, those are other indicators on your computer that NinjaTrader can't compile. It compiles all of them together, so one broken indicator stops the rest, ours included. That's the part NinjaTrader can help you with on Monday.
+
+Until it's working, you can follow the same ES levels on your ZeroGEX dashboard (switch the symbol to ES): https://zerogex.io/dashboard
+
+Best,
+Michael
+Founder, ZeroGEX
+
+### If he replies
+
+- **He sends the screenshot.** Read the file column, then the messages:
+  - *Duplicate definitions in `ZeroGexGammaLevels`* ("already contains a
+    definition", "already defines a member", "using clause must precede"):
+    the starter code or a second copy is still in there. Same fix as item 1
+    of the draft. If two files hold the code, he removes the extra one under
+    Indicators.
+  - *Errors in other files only:* item 2. NinjaTrader's support can walk him
+    through removing or excluding those scripts.
+  - *Anything else in `ZeroGexGammaLevels`:* ours. Save the exact messages
+    and line numbers and fix the `.cs`; `docs/ninjatrader-indicator.md` has
+    the publishing steps (a new build needs the manifest regenerated).
+- **Item 1 worked.** He's on step 5 of the previous reply: add it to the ES
+  chart with his API key, Symbol left on AUTO.
+- **He talks to NinjaTrader first.** Fine. If they send him back to us about
+  our code, ask for the screenshot.
