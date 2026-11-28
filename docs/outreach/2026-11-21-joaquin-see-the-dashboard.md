@@ -21,8 +21,10 @@ to a promotional-products catalog. Nothing says what he trades.
 > that he got "a lot of errors" and will wait until Monday to talk to
 > NinjaTrader. The reply asking for the error list went out the same day.
 > He says the errors are NinjaTrader's and older than our indicator, and asks
-> whether we only show the major walls. That draft ("Follow-up: are the
-> levels only the major ones?", at the end) is unsent.
+> whether we only show the major walls. That draft was never sent: at 5:32
+> PM he wrote again, asking whether the levels are off and how to get closer
+> ones. One combined draft answers both ("Follow-up: are the levels off?", at
+> the end) and is unsent.
 
 ## The read
 
@@ -492,7 +494,8 @@ Same thread, with one picture attached:
 
 ### Draft
 
-Reply in the same thread.
+**Not sent.** He wrote again first; use the combined draft in the next
+section instead.
 
 Hi Joaquin,
 
@@ -532,3 +535,59 @@ Founder, ZeroGEX
   have for ours.
 - **NinjaTrader's support clears their errors and ours still won't compile.**
   Ask for the error list and use the triage in the previous section.
+
+## Follow-up: are the levels off? (received Sat Nov 28, 5:32 PM)
+
+He wrote again before the previous draft went out:
+
+> Ate the levels off? The ones I was using ? Is there a way to have closer
+> levels?
+
+### The read
+
+- **Same question, one worry added.** He hasn't seen the unsent draft, which
+  already answers "closer levels" (the 0DTE setting). What's new is "Are the
+  levels off?": he's comparing ours with his old provider's and wondering
+  which set is wrong.
+- **Answer the worry first, honestly.** We stand behind ours. We can't vouch
+  for another provider's, so the draft says theirs "probably aren't" off
+  either. The gap he sees is mostly scope, the whole chain versus one day's
+  options, not an error. Some gap after switching to 0DTE is normal:
+  providers differ in which expirations they use, how they weight them, and
+  how they carry SPX levels onto ES (the ES section's "If he replies" covers
+  the carry point). The draft says they won't match exactly, without the
+  detail.
+- **Everything else carries over** from the unsent draft, weekend line
+  included. The errors paragraph moves to the end, since it's no longer his
+  main question.
+
+### Draft
+
+Reply in the same thread. It replaces the unsent draft above and answers both
+of his emails.
+
+Hi Joaquin,
+
+No, ours aren't off, and the ones you were using probably aren't either. They answer different questions, and yes, you can get the closer ones on ZeroGEX too.
+
+By default, our call and put walls are the biggest call and put strikes across every expiration we track, so they tend to be the larger levels, further from price. Our flip also gives same-day options less weight on purpose, so it reflects positioning beyond today. The levels in your picture look like they're built from today's options, which usually sit much closer to price.
+
+To get the closer ones, open the dashboard's Gamma Chart, click Expiry in the toolbar and choose 0DTE. The walls, flip and max pain on the chart, and the Key Levels strip at the top, then come from today's expiration alone, which usually puts them much nearer price. They won't match another provider's numbers exactly, since each one builds them a little differently. Two things to know:
+
+1. On a weekend there's no same-day expiration, so 0DTE shows all expirations until Monday, and the chart says so. To see Monday's levels now, tick Monday's date in the same menu.
+
+2. With only today's options, dealer gamma is often positive (or negative) at every price, so there's no flip point. The chart then says "NO FLIP IN SELECTED EXPIRIES". That's expected, not a glitch.
+
+If you'd like to compare flips, the GEX Summary page shows a "Raw nearest" figure under ours. That's the unweighted flip, which is how many other sites calculate it, and it can sit much closer to price: https://zerogex.io/greeks-gex
+
+In NinjaTrader, once it's running, set Expiration to 0DTE in the indicator's settings for the same-day levels. The GEX lines it draws (the four strikes with the most gamma, on by default) follow that setting too, so you also get levels between the walls.
+
+And thanks for checking the errors. If they're in NinjaTrader's own files and were there before ours, NinjaTrader is the right call on Monday. Once they're cleared, ours should compile. If anything still names ZeroGexGammaLevels after that, send me the list.
+
+Best,
+Michael
+Founder, ZeroGEX
+
+### If he replies
+
+Same list as the previous section.
