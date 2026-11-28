@@ -19,8 +19,10 @@ to a promotional-products catalog. Nothing says what he trades.
 > our NinjaTrader indicator and can't find where to paste it. Account check
 > passed (`tier` is `pro`) and that reply went out as drafted. He answered
 > that he got "a lot of errors" and will wait until Monday to talk to
-> NinjaTrader. That draft ("Follow-up: a lot of errors after compiling", at
-> the end) is unsent.
+> NinjaTrader. The reply asking for the error list went out the same day.
+> He says the errors are NinjaTrader's and older than our indicator, and asks
+> whether we only show the major walls. That draft ("Follow-up: are the
+> levels only the major ones?", at the end) is unsent.
 
 ## The read
 
@@ -432,3 +434,101 @@ Founder, ZeroGEX
   chart with his API key, Symbol left on AUTO.
 - **He talks to NinjaTrader first.** Fine. If they send him back to us about
   our code, ask for the screenshot.
+
+## Follow-up: are the levels only the major ones? (received Sat Nov 28)
+
+Same thread, with one picture attached:
+
+> Hi Michael,
+>
+> Yes they are Ninja. It happened a while back ago. Playing with the
+> Dashboard . One thing I noticed is that you only have like mayor put walls,
+> gamma walls etc correct? Because I was using more current levels or closer
+> to where we were trading. Check picture
+
+### The read
+
+- **The errors aren't ours, by his account.** "Yes they are Ninja. It
+  happened a while back ago" answers item 2 of the last reply: the errors are
+  in other files and predate our indicator. Nothing for us to fix. He sent no
+  error list, so one line in the draft keeps the door open in case any name
+  our file once NinjaTrader clears theirs.
+- **The picture is a chart, not the error list.** It's ES on another platform
+  (it looks like TradingView) with another provider's GEX levels (CWALL 7310,
+  PWALL 7305, VTRIG 7290, MPAIN 7280, FLIP 7268) and session and volume
+  levels (YHOD, Close, Open, YPOC, Half, YVAL, LVN/HVN), with price around
+  7,300. His GEX levels all sit within about 40 points of price, with the
+  walls 5 points apart, which reads like a same-day book. Don't name or judge
+  the provider.
+- **Yes, ours are the bigger levels by default, and that's by design.** The
+  walls are the largest call gamma at or above spot and the largest put gamma
+  at or below it, summed over every expiration we load. The flip is the
+  structural one, weighted to down-weight near-dated 0DTE walls. "Raw
+  nearest" under it on GEX Summary (`/greeks-gex`, Basic and up) is the
+  unweighted crossing, "the convention many other dashboards publish". All
+  three from `frontend/content/help/platform/gex-summary.md`.
+- **The Expiry menu gets him his kind of levels.** The Gamma Chart on the
+  dashboard has **Expiry** in its toolbar: All expirations,
+  **0DTE · today's expiry**, or ticked dates (`ExpirationMultiSelect` with
+  label "Expiry" in `frontend/components/GammaTerminalChart.tsx`). The walls,
+  flip, max pain and the Key Levels strip follow it. The Pin Strike is always
+  same-day and the GEX King always whole-chain ("The Expiry filter" in
+  `frontend/content/help/platform/gamma-terminal.md`). The Positioning & Flow
+  wall cards lower on the dashboard stay whole-chain
+  (`frontend/content/help/platform/dashboard.md`), so under 0DTE they can
+  differ from the strip.
+- **Weekend caveat.** There's no same-day expiry on a weekend, so 0DTE widens
+  to all expirations and the chart says `NO 0DTE TODAY · SHOWING ALL
+  EXPIRIES`. Ticking Monday's date shows Monday's book now. He's on the
+  dashboard this weekend, so the draft says so. If you send this during a
+  weekday session, drop item 1.
+- **0DTE often has no flip.** A same-day book is often one-signed, so the
+  chart shows `NO FLIP IN SELECTED EXPIRIES`. The draft says so once, so it
+  doesn't read as broken.
+- **NinjaTrader works the same way.** The indicator's Expiration setting takes
+  `0DTE` and scopes the walls, flip, max pain, GEX 1..N and the histogram to
+  it. GEX 1..N is on by default with four strikes
+  (`frontend/public/ninjatrader/ZeroGexGammaLevels.cs`).
+
+### Draft
+
+Reply in the same thread.
+
+Hi Joaquin,
+
+Thanks, that helps. If those errors are in NinjaTrader's own files and were there before ours, NinjaTrader is the right call on Monday. Once they're cleared, ours should compile. If anything still names ZeroGexGammaLevels after that, send me the list.
+
+You're right about the levels. By default, the call and put walls are the biggest call and put strikes across every expiration we track, so they tend to be the larger levels, further from price. The flip also gives same-day options less weight on purpose, so it reflects positioning beyond today. Your picture looks like levels built from today's options, which usually sit much closer to price.
+
+You can get those too. On the dashboard's Gamma Chart, click Expiry in the toolbar and choose 0DTE. The walls, flip and max pain on the chart, and the Key Levels strip at the top, then come from today's expiration alone. Two things to know:
+
+1. On a weekend there's no same-day expiration, so 0DTE shows all expirations until Monday, and the chart says so. To see Monday's levels now, tick Monday's date in the same menu.
+
+2. With only today's options, dealer gamma is often positive (or negative) at every price, so there's no flip point. The chart then says "NO FLIP IN SELECTED EXPIRIES". That's expected, not a glitch.
+
+If you'd like to compare flips, the GEX Summary page shows a "Raw nearest" figure under ours. That's the unweighted flip, which is how many other sites calculate it, and it can sit much closer to price: https://zerogex.io/greeks-gex
+
+And once NinjaTrader is running, set Expiration to 0DTE in the indicator's settings for the same-day levels. The GEX lines it draws (the four strikes with the most gamma, on by default) follow that setting too, so you also get levels between the walls.
+
+Best,
+Michael
+Founder, ZeroGEX
+
+### If he replies
+
+- **He wants more levels between the walls on the dashboard.** The Gamma
+  Chart's Strike Panel and ladders show gamma strike by strike around price,
+  and they follow the Expiry menu ("The Expiry filter" in
+  `frontend/content/help/platform/gamma-terminal.md`). The ladder header also
+  names the heaviest same-day strike (the teal crown).
+- **He asks for the volume and session levels from his picture** (LVN/HVN,
+  YPOC, YVAL, yesterday's high, open, close, half-gap). They don't come from
+  the option chain, so they aren't ours. There's no volume profile, and the
+  chart's PD/PM Levels don't run on ES ("PD/PM Levels" in the same help
+  page). Say so plainly; the tools he uses now cover them.
+- **Our 0DTE levels still don't match his old ones.** Different books and
+  conventions: which expirations, the weighting, open interest versus volume.
+  Don't argue the other provider's numbers. The wall study is the evidence we
+  have for ours.
+- **NinjaTrader's support clears their errors and ours still won't compile.**
+  Ask for the error list and use the triage in the previous section.
