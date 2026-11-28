@@ -19,8 +19,8 @@ republish the data, sell signals or build a competing service.
 
 > **Status:** first reply sent Nov 27, Stripe code `ZGXRESEARCH` created.
 > He answered the same day with two new questions. The follow-up (bottom of
-> this note) answers those plus the two owed points. Unsent. One sentence to
-> confirm first.
+> this note) answers those plus the two owed points. Confirmed in zerogex-oa
+> Nov 28; ready to send.
 
 ## The read
 
@@ -206,8 +206,13 @@ with the edits listed here.
   delay was a 900-second cache, so free data was anywhere from seconds to 15
   minutes old. `032245c4` ("Make the free surfaces' 15-minute delay real")
   reached `release` on the evening of Sep 29. Since then the backend serves
-  nothing newer than 15 minutes, and data reaches a visitor 15 to 17 minutes
-  old (`core/freeDelay.ts`). His 15 to 18 is that, plus his own polling. The
+  no row until 16 minutes after its as-of time (zerogex-oa
+  `src/api/delayed_read.py:38-49`: now minus 15 minutes minus one more). The
+  website caches the answer 60 seconds (`FREE_REVALIDATE_SECONDS`), and a
+  stale entry is served once while it refreshes, so a quiet feed runs a little
+  older. His 18 fits. His 15 can't happen after Sep 30, so it's a clock
+  difference or a pre-switch receipt. (`core/freeDelay.ts` says "15 to 17";
+  the backend's own floor is 16.) The
   MCP itself started Sep 8 (`f95cfa8f`). Deploy times aren't logged, so the
   reply tells him to check the switch against his own receipts.
 - **Vendor names are taken out.** The zerogex-oa draft named both data vendors
@@ -220,20 +225,26 @@ with the edits listed here.
 - **Your whole-session query returned no rows**, so every session in the
   window has data. Section 6 says so.
 
-## Confirm before sending
+## Confirmed in zerogex-oa (Nov 28)
 
-Section 2 says the MCP shows the same rows as replay. This repo proves the MCP
-reads `/api/gex/summary`. zerogex-oa said stored walls are what was
-published. What isn't checked is that the summary read passes the stored row
-through unchanged. In the zerogex-oa session, paste:
+Asked whether `/api/gex/summary?delay_minutes=15` (the MCP's read) returns the
+stored walls unchanged. Yes, during 09:30 to 16:00 ET: `COALESCE(stored, pick)`
+passes a non-empty stored wall through (`src/api/database.py:2408-2409`), and
+replay returns the same number. Read-time recalculation touches `spot_price`,
+`net_gex`, the call/put totals and the C2/C3, P2/P3 ladders, not the walls.
+Walls differ from replay only when:
 
-> Does /api/gex/summary?symbol=SPY&delay_minutes=15, with no expiration
-> filter (what the free MCP reads), return the call_wall and put_wall stored
-> in gex_summary unchanged during 09:30-16:00 ET, the same values
-> /api/replay/range returns at its default? Or does it recalculate anything at
-> read time? Answer with file:line.
+1. the stored wall is empty (summary fills a largest-strike pick, replay
+   returns null);
+2. the minute has no row (summary serves the newest earlier row, with its own
+   timestamp);
+3. there's no row from today at the cutoff (mornings until today's first row
+   is 16 minutes old, or an outage across the open), or after about 16:16 ET:
+   the walls are re-picked without the expired contracts (`database.py:2608`
+   onward).
 
-If yes, send as is. If no, bring me the answer.
+Section 2 now names these, and tells him to compare walls only. Section 3 now
+gives the 16-minute floor.
 
 ## Follow-up draft
 
@@ -247,7 +258,7 @@ First, a correction to my last email: I said to use the history endpoint rather 
 
 The short version:
 - For the walls exactly as published, use /api/replay/range, not /api/gex/historical.
-- The public MCP served those same published walls, delayed. From September 30 on, a level reached it 15 to 17 minutes after its as-of time.
+- The public MCP served those same published walls, delayed. From September 30 on, a level reached it no sooner than 16 minutes after its as-of time.
 - Our wall rule changed on October 8, our data feed on October 19, and an open-interest defect was fixed on November 16.
 - We never backfilled stored walls, and missing data is small, mostly in late July and August.
 
@@ -266,15 +277,22 @@ Both work with the Pro key, and both have /api/v2/replay/... versions. At one re
 
 2. The public MCP and the Pro API
 
-DEFAULT_CHAIN isn't a name we use, so I've read it as the MCP's default levels, with no expiration filter. On that reading, yes: the MCP reads the same stored one-minute summary that /api/replay/range returns at its default. That means the same series, the same whole-chain expiry scope, and the same methodology, including the October changes, because the MCP showed what we published. It won't match /api/gex/historical for the recent minutes described in section 1. The MCP's as_of is the timestamp of the row it served, so your saved MCP observations should match the replay rows at the same times. If any don't, please send me a few examples.
+DEFAULT_CHAIN isn't a name we use, so I've read it as the MCP's default levels, with no expiration filter. On that reading, yes. During 09:30 to 16:00 ET, the MCP returns the call wall and put wall exactly as stored, the same values /api/replay/range returns for that minute at its default. So it's the same series, the same whole-chain expiry scope, and the same methodology, including the October changes. It won't match /api/gex/historical for the recent minutes described in section 1.
+
+The MCP's as_of is the timestamp of the stored row it served, so your saved observations should match the replay rows at those times. Compare the walls only: the MCP's spot price and net GEX are worked out again when it's read, so those can differ from replay. There are three cases where the walls can differ too:
+- A minute whose stored wall is empty: the MCP fills it with a plain largest-strike pick, and replay returns null.
+- A minute with no row (see the gaps in section 6): the MCP serves the newest earlier row, with that row's timestamp. It's still a stored value.
+- After about 4:16 PM ET, and in the morning until that day's first row is 16 minutes old: the MCP re-picks the walls without the contracts that have expired, so those observations won't match replay.
+
+If you find a mismatch outside those cases, please send me a few examples.
 
 3. Publication delay on the public feed
 
 There is a designed delay, and it changed once during your window:
 - From the MCP's launch in early September until the evening of September 29, the only delay was a 15-minute cache, so it could serve data anywhere from a few seconds to 15 minutes old. There's no fixed delay you can apply for those weeks.
-- From then on, the free feed (the MCP and our free levels pages) serves nothing newer than 15 minutes old. With our one-minute buckets and a one-minute cache on top, a level reaches it 15 to 17 minutes after its as-of time, which matches the 15 to 18 minutes you measured. We don't log deploy times, so treat September 30 as the first full session under this rule, and check it against your receipts: before the switch, some of your observations should be less than 15 minutes old.
+- From then on, the server behind the free feed never hands out a row until 16 minutes after its as-of time. Our website then caches the answer for about a minute, a little longer when the feed has been quiet, because the first request after a quiet spell gets the cached answer while it refreshes. That fits the 18 minutes you've seen. A receipt under 16 minutes after September 30 would most likely be a clock difference. We don't log deploy times, so treat September 30 as the first full session under this rule, and check it against your receipts: before the switch, some of your observations should be less than 15 minutes old.
 
-For a backtest of the public feed, I'd use your recorded receipts where you have them. Elsewhere, from September 30 on, treat a level as available no earlier than its as-of time plus 15 minutes, or plus your observed 18 if you want to be conservative. Before September 30, treat availability outside your observations as unknown. The Pro API has no built-in delay, so for the Pro data your minute-end rule is the right one.
+For a backtest of the public feed, I'd use your recorded receipts where you have them. Elsewhere, from September 30 on, treat a level as available no earlier than its as-of time plus 16 minutes, or plus your observed 18 if you want to be conservative. Before September 30, treat availability outside your observations as unknown. The Pro API has no built-in delay, so for the Pro data your minute-end rule is the right one.
 
 4. Changes during your window
 
