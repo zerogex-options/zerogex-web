@@ -3,7 +3,9 @@
 American English, and each paragraph in the draft is a single line with no hard
 wrapping, so it can be pasted straight into a mail client.
 
-> **Status:** draft, not sent. Run the two checks under "Before sending" first.
+> **Status (2026-11-29):** checks done, draft final, send as is. Tier `pro`;
+> production has `END_USER_RATE_LIMIT_REQUESTS=600`, `FLOW_CLASSIFIER=tick`, and
+> `END_USER_RATE_LIMIT_ENFORCE` commented out (log-only).
 
 ## Thread so far
 
@@ -98,8 +100,9 @@ Read from the code on `release`, 2026-11-29. zerogex-oa paths unless noted.
 - The counter is per uvicorn worker, and there are 4, so the real ceiling is
   between 600 and 2,400 a minute depending on how requests spread. Under 600,
   nothing is ever refused.
-- `.env.example` ships it log-only (`ENABLED=true`, `ENFORCE` commented out).
-  Production's setting isn't visible from here. The draft's wording ("may be
+- Production is log-only, same as `.env.example`: `ENABLED=true`, `ENFORCE`
+  commented out (checked on the box 2026-11-29). Over-limit keys get a
+  `RATE_LIMIT WOULD-BLOCK` log line, not a `429`. The draft's wording ("may be
   refused") is true either way.
 - nginx allows 500 requests a second per IP (`deploy/steps/120.nginx_api`).
   Irrelevant at their scale.
