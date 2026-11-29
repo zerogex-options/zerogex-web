@@ -1,0 +1,157 @@
+# M Asghari: level statistics like MenthorQ's, and GEX for SOXX or SMH (2026-11-28)
+
+American English, and each paragraph in the draft is a single line with no hard
+wrapping, so it can be pasted straight into a mail client.
+
+**Inbound.** From M Asghari (marc.asghari@gmail.com), Sat Nov 28, 7:15 PM ET,
+replying to the automatic "Quick note from Michael at ZeroGEX" email:
+
+> Thank you Michael, just a quick question, I have noticed MenthorQ offers some
+> statistics, e.g., if the one day minimum is crossed the average move is these
+> many points or to the next GEX level being XYZ, do you offer that? Is it
+> possible to get the GEX for SOXX or SMH?
+
+## The read
+
+- **A partial yes and a no. Say both up front.**
+- **Their second example, odds of reaching a level, we publish free.** Every
+  morning before the open, the forecast commits SPX, SPY, QQQ, NDX, ES and NQ
+  to a projected range for the day and to the odds that price reaches each
+  wall and crosses the gamma flip. The 4:05 PM receipt grades both. No plan
+  needed.
+- **Their first example, the average move after a cross, we don't.** Nothing on
+  the site publishes it. The nearest is the wall study: once price reaches a
+  wall, how often it breaks within the hour. The draft quotes it the way the
+  site does.
+- **The match for MenthorQ's "1D Min" is the forecast range, not the Expected
+  Range overlay.** MenthorQ's 1D Min and Max are implied-volatility bands for
+  the session's expected low and high. Our overlay is also built from implied
+  volatility, but it re-centers as price moves ("the range from here, not from the open"), so
+  price can never "cross" it. The forecast range is fixed before the open, so
+  the draft offers that one.
+- **No Track Record numbers in the draft.** SPX's range has held 85 of 103
+  sessions against an 80% target, but NDX and NQ have held 29 of 89, which the
+  page itself calls too narrow (checked Sun Nov 29). Quoting SPX alone would
+  pick the flattering number, so the draft links the page and lets the record
+  speak.
+- **SOXX and SMH: no, and no date.** The public coverage page names the rest
+  of the Mag 7 as next, so the draft doesn't hint that chips are close. NVDA is
+  the one chip stock we cover, and it has a free page. This is the first SOXX
+  or SMH request on file; this note is the record of it.
+- **The sale fits, if nothing changed since.** The email they replied to goes
+  only to verified signups who never opened checkout, so they're a first-time
+  member. One line at the end, conditional on our symbols fitting. If you send
+  after Tuesday, December 1, delete that paragraph.
+- **Name.** The display name is just "M Asghari". "Marc" comes from the
+  address. If you're unsure, open with "Hi,".
+
+## Verified
+
+1. **The forecast and what it grades.** `frontend/app/forecast/page.tsx`: "we
+   commit … to a projected range, an expected-volatility call, and the key
+   gamma levels with touch odds", graded "at 4:05 PM". The receipt's "About
+   this forecast" text: the range is "anchored on the open spot and bounded by
+   the GEX call/put walls", graded on coverage, and "Key levels carry the
+   reflection-principle odds that price reaches each wall and crosses the gamma
+   flip today", graded by Brier score. The volatility call is "informational,
+   not graded", so the draft doesn't mention it.
+2. **Live example, checked Sun Nov 29.** The SPX receipt for Wed Nov 25
+   (https://zerogex.io/forecast/SPX/2026-11-25) was committed at 8:30 AM ET.
+   Range $6,905.66 to $7,272.74, actual $6,970.09 to $7,199.34, so it held.
+   Put wall $7,000 at 45%, reached. Call wall $7,400 at 1%, not reached. No
+   flip row that day: the ladder draws one only when the flip resolved that
+   morning (`LevelsLadder` in `frontend/app/forecast/[symbol]/[date]/page.tsx`).
+3. **Forecast symbols and access.** `MODELED_SYMBOLS` in
+   `frontend/core/symbols.ts` is the six index products; NVDA and MSFT are left
+   out. The Receipts pages are public (`content/help/platform/tiers-and-access.md`),
+   and `/forecast` opened signed out.
+4. **Wall study.** `content/articles/how-often-do-gamma-walls-break.md`: 737
+   tests, late June to early September 2026. Break within 60 minutes: SPY
+   31.1%, SPX 30.7%, QQQ 50.1%, NDX 46.8%, and "S&P walls held about two times
+   in three within the hour. Nasdaq walls were close to a coin flip." The
+   15-, 30- and 45-minute rates are in its table.
+5. **No average-move-after-a-cross figure anywhere.** The only "Avg move" in
+   the app is the Pro Signal Score panel's Calibrated Edge
+   (`frontend/components/SignalScorePanel.tsx`), which is for past setups like
+   the current composite signal, not for a level being crossed.
+6. **The overlay re-centers.** `content/help/platform/gamma-terminal.md`,
+   Expected Range: "It re-centers as price moves, so it describes the range
+   from here, not from the open."
+7. **MenthorQ's 1D Min.** MenthorQ's own guide describes it as the lower bound
+   of its 1-Day Expected Move, derived from implied volatility:
+   https://menthorq.com/guide/understanding-the-1d-min-in-trading/
+8. **Coverage.** `frontend/core/symbols.ts`: SPY, QQQ, SPX, NDX, ES, NQ, NVDA,
+   MSFT. `content/help/platform/data-coverage.md` lists AAPL, AMZN, GOOGL, META
+   and TSLA as next. Neither SOXX nor SMH appears anywhere in the repo.
+9. **NVDA page.** https://zerogex.io/nvda-gamma-levels is free and "Delayed ~15
+   minutes" (checked Sun Nov 29).
+10. **The sale.** Live pricing page, Sun Nov 29: "For new members who pay today
+    · Ends Tuesday, December 1", Basic $19.50 and Pro $29.50 a month for the
+    first 12 payments. It closes at 11:59 PM ET on Dec 1
+    (`docs/black-friday-2026-runbook.md`). The "Quick note" email goes to
+    "verified signups who never opened checkout"
+    (`docs/automated-emails-audit.md`).
+
+## Check first (10 seconds)
+
+The last paragraph offers the sale, which only fits if they haven't started a
+trial or a plan since Saturday. Read-only:
+
+```bash
+sudo sqlite3 -readonly /var/lib/zerogex/auth.db "SELECT email, tier, created_at, email_verified_at, stripe_subscription_id, subscription_status FROM users WHERE lower(email) = 'marc.asghari@gmail.com';"
+```
+
+`stripe_subscription_id` should be empty. If it has a value, delete the last
+paragraph.
+
+## Draft
+
+**Subject:** Re: Quick note from Michael at ZeroGEX
+
+```
+Hi Marc,
+
+Thanks for the questions.
+
+On the statistics, partly. Every morning before the open, for SPX, SPY, QQQ, NDX, ES and NQ, we publish a projected range for the day, which is the closest thing we have to a one-day minimum and maximum. Alongside it go the odds that price reaches the call wall, reaches the put wall and crosses the gamma flip before the close. After the close we grade both against what actually happened and publish the result, misses included. It's free, with no plan needed, and every past day's grade is there too: https://zerogex.io/forecast
+
+What we don't publish is the average move after a level is crossed. The nearest we have is our study of how often call and put walls break once price reaches them. Across 737 tests over ten weeks this summer, S&P walls (SPX and SPY) held about two times in three within the hour, while Nasdaq walls (QQQ and NDX) were closer to a coin flip. The study also has the odds at 15, 30 and 45 minutes: https://zerogex.io/education/how-often-do-gamma-walls-break
+
+On SOXX and SMH: not today, sorry. ZeroGEX covers SPX, SPY, QQQ, NDX, the ES and NQ futures, and two stocks, NVDA and MSFT. I can't give you a date for SOXX or SMH, but I've noted the request, and if I add either one, I'll email you myself. The one chip stock we cover is NVDA, and its levels are free here, delayed about 15 minutes: https://zerogex.io/nvda-gamma-levels
+
+If the symbols we cover fit what you trade, our Black Friday sale takes 50% off your first year on any plan, through Tuesday, December 1. You pay when you subscribe instead of starting with the free trial, and the 7-day money-back guarantee still covers it: https://zerogex.io/pricing
+
+Best,
+Michael
+Founder, ZeroGEX
+```
+
+## If they reply
+
+- **They ask how the odds are worked out.** A reflection-principle model: the
+  chance price reaches each line during the session, given the day's expected
+  move. They're graded by Brier score (0 is perfect, 0.25 is a coin flip).
+  Each receipt's "About this forecast" section explains it.
+- **They ask why a day has no gamma flip odds.** The flip was unresolved that
+  morning. When the chain doesn't support a confident crossing, we leave it
+  blank, so only the walls get odds.
+- **They ask about the Nasdaq misses on the Track Record.** The NDX and NQ
+  range has held 29 of 89 sessions, short of its target, and the page says the
+  band is too narrow. Say so plainly, with no fix date.
+- **They want to measure their own rule.** Pro's Backtesting (beta) builds
+  rules on distance to the walls or the flip, on SPX, SPY, QQQ and NDX, with
+  results split by gamma regime. It prices option trades, so it reports P&L,
+  not an average move in points. Say that before they pay:
+  https://zerogex.io/help/platform/backtesting
+- **They ask for an average move of any kind.** Pro's Signal Score full panel,
+  a My Dashboard widget, shows the hit rate and average move of past setups
+  like the current composite reading. It's about the signal, not a level
+  being crossed, so don't present it as the statistic they asked for.
+- **They ask for odds or a forecast on NVDA.** Not on stocks yet: the forecast
+  and signal models run on the six index products only. NVDA has its levels,
+  flow and option chain.
+- **They compare our levels with MenthorQ's.** Call Wall is their Call
+  Resistance, Put Wall their Put Support, Gamma Flip their HVL:
+  https://zerogex.io/education/zerogex-vs-menthorq
+- **They start the trial, then ask for the sale price.** The page won't sell it
+  mid-trial. It's your call, by hand (runbook section 6).
