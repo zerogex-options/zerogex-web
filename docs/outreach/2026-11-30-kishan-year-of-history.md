@@ -24,8 +24,12 @@ of 1-minute history (09:30-16:00 ET), ideally 18-24. He asks about:
 He'd "genuinely prefer to continue"; the deciding factor is a complete, usable
 year.
 
-> **Status:** draft, unsent. Nothing has to run before sending. Three
-> decisions below; the draft carries the recommended answer for each.
+> **Status:** final draft, unsent. Michael's decisions (Nov 30): no written
+> grant to keep data after cancelling (point 4 uses the wording he chose), no
+> promise of older history, and **yes to keeping per-strike detail
+> permanently**. That change is not built yet; it goes to a separate session
+> (prompt below), and the email promises it without a date and says he'll
+> confirm when it's in place. Nothing has to run before sending.
 
 ## The read
 
@@ -151,34 +155,128 @@ year.
 - Units and signs: `content/methodology.md` section 3; API_Guide.md:692-694 and
   877-878.
 
-## Decisions
+## Decisions (made Nov 30)
 
-1. **Keeping data after he cancels (point 4).**
-   - Recommended: say yes for private research and trading, no
-     redistribution, as the draft does. It matches the Maxim precedent.
-   - One flag: your own licensing audit lists historical distribution as an
-     open High item (zerogex-oa
-     `docs/compliance/market-data-licensing-audit-2026-09-02.md`, F7), and
-     remediation step 17 ("ask about the stored history", built from the old
-     vendor) has no written answer yet.
-   - If you'd rather not put a grant in writing until it does, use the
-     alternative sentence below.
-2. **Older history.** Recommended: no promise and no date, as drafted.
-3. **Keeping per-strike detail permanently from now on.** Optional, and it can
-   wait. It doesn't change this reply unless you decide before sending. It's
-   the same complaint as Massimiliano (refunded Nov 29) and Sanjay ("start
-   saving now"). The rough cost is 15-60 GB a year for SPX alone (an estimate;
-   zerogex-oa query below measures it). The licensing audit asks for a stated
-   retention policy for raw per-contract history, and per-strike GEX is
-   derived, not raw. If you decide yes before sending, add the optional
-   paragraph.
+1. **Keeping data after he cancels (point 4): no written grant yet.** Your own
+   licensing audit lists historical distribution as an open High item
+   (zerogex-oa `docs/compliance/market-data-licensing-audit-2026-09-02.md`,
+   F7). Remediation step 17 ("ask about the stored history", built from the old
+   vendor) has no written answer. Point 4 says the Terms don't address it and
+   offers a written answer later.
+2. **Older history: no promise and no date.**
+3. **Keep per-strike detail permanently: yes.** It's the same complaint as
+   Massimiliano (refunded Nov 29) and Sanjay ("start saving now"). Rough cost
+   is 15-60 GB a year for SPX alone (an estimate; F5 below measures it). The
+   change goes to a new session (prompt below).
+   - It only keeps what's on disk when it ships: about 60 days back from the
+     deploy, so "from early October" in the email.
+   - Each night before then deletes another day.
+   - Two traps it must handle: the prune list also drives the nightly VACUUM
+     FULL, and `/api/gex/historical` would serve recalculated old-rule walls
+     wherever per-strike rows exist.
 
 ## Steps
 
 1. Send the draft as a reply in his thread.
-2. Only if he asks for gap-level detail, the exact chain-depth date or the
+2. Start a new Claude session with both repos and paste the prompt below.
+   Merge and deploy what it produces.
+3. Once it's live, tell Kishan in one line, with the oldest per-strike date
+   still on file (the session gives you the query).
+4. Only if he asks for gap-level detail, the exact chain-depth date or the
    Nov 22 go-live, run the follow-up queries below on the server (outside
    09:30-16:00 ET).
+
+## Prompt for the per-strike retention session
+
+Paste this into a new Claude Code session that has zerogex-oa and zerogex-web:
+
+> Keep per-strike GEX history (`gex_by_strike`) permanently instead of
+> pruning it at 60 days.
+>
+> **Repos and process.** The change is in zerogex-oa; there's a help-page
+> update in zerogex-web. Follow each repo's CLAUDE.md: a new branch
+> `claude/keep-per-strike-history` off the latest `release` in each repo,
+> commit and push, no pull request.
+>
+> **Why.** Customers backtesting on the API keep hitting the 60-day limit on
+> per-strike GEX: a refund on Nov 29, and a prospect evaluating now needs a
+> year. `gex_summary` has been kept permanently since Aug 26 (ac170ffe), but
+> `gex_by_strike` is still deleted nightly at DATA_RETENTION_DAYS (60 in
+> production). Each night deletes another day, so this should ship soon, but
+> correctness comes first.
+>
+> **What's already found.** Verify these, don't take them on trust.
+>
+> 1. **Pruning.**
+>    - `gex_by_strike` is in `DB_MAINTAIN_TABLES` in the zerogex-oa Makefile
+>      (around line 4318). That one list drives both the DATA_RETENTION_DAYS
+>      DELETE and the VACUUM FULL / REINDEX maintenance.
+>    - Nothing else deletes `gex_by_strike`: no Timescale retention policy,
+>      no other DELETE. Confirm that.
+>    - Don't just move it to the vacuum-only list. VACUUM FULL takes an
+>      exclusive lock and rewrites the whole table, and on a table that only
+>      grows it gets slower every night. A VACUUM FULL timeout on 2026-06-28
+>      took services down for 8 hours.
+>    - With no nightly DELETE there's little bloat to reclaim, but make sure
+>      plain VACUUM / ANALYZE (autovacuum) still covers it.
+> 2. **Side effect in `/api/gex/historical`** (`src/api/database.py`, about
+>    lines 5617-5700).
+>    - Per bucket, if per-strike rows exist (`sa.strike_rows > 0`), it
+>      recalculates the walls with the old plain largest-gamma rule and net GEX
+>      from those rows. Otherwise it serves the stored `gex_summary` walls and
+>      `total_net_gex`.
+>    - Today that switch happens as minutes age past 60 days. Keep the rows
+>      forever and the endpoint serves recalculated old-rule walls, not the
+>      published ones, for every minute from now on.
+>    - Lay out the options with a recommendation before changing endpoint
+>      behavior. One option: always serve the stored walls and net GEX, and
+>      keep the call/put totals from per-strike rows where they exist.
+> 3. **Licensing.**
+>    - The audit (`docs/compliance/market-data-licensing-audit-2026-09-02.md`,
+>      F7) asks for a stated retention policy for raw per-contract history.
+>    - `gex_by_strike` is mostly derived: `call_gamma` and `put_gamma` are
+>      Σγ·OI, and `net_gex` is dollars. But it also holds per-strike `call_oi`,
+>      `put_oi` and volumes, which are close to raw.
+>    - Give me the option of keeping only the derived columns past 60 days
+>      (for example, null OI and volume after 60 days, or a separate derived
+>      table), with what each costs in code and storage.
+>    - `option_chains` stays at 60 days.
+> 4. **Storage.**
+>    - The repo has no measurement. The rough estimate is 0.06-0.23 GB per SPX
+>      session, including indexes.
+>    - Give me SQL to measure the table and index size, rows per session, and
+>      growth per year across every symbol in `SIGNALS_UNDERLYINGS`, plus how to
+>      check free space on the database.
+>    - Say whether any of its indexes look unused.
+> 5. **Query audit.** Find every read of `gex_by_strike` (src/api,
+>    src/analytics, src/tools, src/tradeworkz). Flag any that scan without a
+>    time bound, or that assume rows end at the retention window (comments
+>    near `src/api/database.py` lines 2674 and 4421 mention "the whole
+>    DATA_RETENTION_DAYS window"). Those slow down or change behavior as the
+>    table grows.
+> 6. **Docs, once it's in.** Update every user-facing statement that per-strike
+>    detail is kept 60 days:
+>    - zerogex-web `frontend/content/help/platform/data-coverage.md`,
+>      "Historical depth": per-strike GEX is kept permanently from the deploy
+>      date; full option-chain snapshots and contract-level flow stay at about
+>      60 days.
+>    - zerogex-oa `API_Guide.md`.
+>    - The docstrings for `/api/replay/sessions` (`src/api/routers/replay.py`),
+>      `/api/gex/historical` (`src/api/main.py`) and `get_strike_history_start`
+>      (`src/api/database.py`).
+>
+> **Ask me before deciding items 2 and 3.**
+>
+> **Done looks like:**
+> - `gex_by_strike` is no longer deleted, and is still vacuumed safely.
+> - `/api/gex/historical` behaves the way I chose.
+> - The test failure set matches a baseline from a clean `release` (see the
+>   zerogex-oa CLAUDE.md).
+> - Both branches are pushed.
+> - A reply that tells me what to merge, whether anything needs
+>   `make schema-apply` or a restart, and the SQL to run on the box the next
+>   morning to confirm the prune skipped `gex_by_strike` and what its oldest
+>   date is.
 
 ## Draft
 
@@ -189,9 +287,10 @@ Thank you for setting out exactly what you need. I'll go through it in your orde
 **Historical period**
 
 - The one-minute GEX summary (walls, flip, net GEX, max pain) for SPX, and therefore ES, starts on June 29, 2026: about five months, or 107 sessions through November 27. It's now kept permanently, so it grows by a session every trading day and reaches a full year on June 29, 2027.
-- Per-strike GEX split by expiration is kept for a rolling 60 days, so today it starts around October 1, and the oldest day drops off each night. As things stand, it won't build up to a year.
+- Per-strike GEX split by expiration is kept for a rolling 60 days, so today it starts around October 1, and the oldest day drops off each night.
 - These are the limits of what we hold, not of what the API exposes. The summary starts where it does because it, too, was trimmed to about 60 days until late August, when we began keeping it. We keep option prices back to April for our own backtesting tool, but without open interest, so they can't produce GEX.
 - So December 2025 through November 2026 isn't possible. There's no backfill of older history scheduled, so I can't give you a delivery date. If that changes, I'll tell you.
+- One change as a result of your note: we're going to keep the per-strike detail permanently instead of for 60 days, so what we hold now, from early October, will stay and build up the way the summary does. I'll confirm when it's in place.
 
 **Frequency and fields**
 
@@ -216,7 +315,7 @@ Thank you for setting out exactly what you need. I'll go through it in your orde
   - Late September to early November: the chain depth change above.
   - November 16: the open-interest fix above.
   - November 22: contracts whose implied volatility can't be solved stopped adding estimated gamma (on a test book, net GEX had read about 8.6% high, and strikes near the price 30 to 37% high), and gamma on AM-settled SPX monthlies was corrected (it had read up to 3.9 times too high on expiry morning). That's the date of the change; I'll confirm when it went live.
-- Two endpoints calculate some values when you request them, so the same minute can come back differently over time. /api/gex/historical recalculates walls and net GEX for minutes inside the 60-day window with our older wall rule, and switches to the stored values once a minute is older than 60 days. For walls exactly as published, use /api/replay/range at its default expirations. Replay recalculates per-strike call and put dollar values at the minute's closing price. We've also corrected how some endpoints serve history, and the API docs note each one.
+- Two endpoints calculate some values when you request them. /api/gex/historical recalculates walls and net GEX from the per-strike detail wherever we still hold it (today, the last 60 days), using our older wall rule, and serves the stored values elsewhere, so its recent walls can differ from what we published. For walls exactly as published, use /api/replay/range at its default expirations. Replay recalculates per-strike call and put dollar values at the minute's closing price. We've also corrected how some endpoints serve history, and the API docs note each one.
 - Missing, stale and zero:
   - A missing minute is an absent row. One trap: /api/replay/frame returns the latest row at or before the time you ask for, so compare its frame timestamp with the time you requested.
   - An empty level is null, not zero. For example, there's no flip when the profile has no clean crossing near the price.
@@ -231,10 +330,10 @@ Thank you for setting out exactly what you need. I'll go through it in your orde
 
 **Access, pricing and evaluation**
 
-1. Earliest dates: the one-minute summary, June 29, 2026; per-strike and per-expiration profiles, about October 1, 2026 (a rolling 60 days).
+1. Earliest dates: the one-minute summary, June 29, 2026; per-strike and per-expiration profiles, about October 1, 2026 (a rolling 60 days today; see the change above).
 2. The API covers the full span we hold, so a bulk archive wouldn't reach any further back. The summary is about 500 requests for the whole span with /api/gex/historical (90 rows each), or one request per session with /api/replay/range. Per-strike detail is one /api/replay/range request per session per expiration scope, or /api/replay/frame per minute. Set strike_band_pct=0.10 on range: the default band is ±4% around the session's closing price, which can clip strikes on a trend day. The history endpoints need the key in a header, so pull them from outside Sierra.
 3. There's no separate historical-data charge and no quota: it's part of Pro at $59 a month. There's a per-minute rate limit per key. At about one request a second you won't reach it, and a 429 response says how long to wait.
-4. Private automated trading on your own account is fine. You can keep what you've downloaded for your own private research and trading after you cancel. Please don't redistribute it or share your key.
+4. Private automated trading on your own account is fine. Our terms license the data for your personal use and don't currently address keeping downloads after a subscription ends; if you get to that point, ask me and I'll give you a written answer. Please don't redistribute it or share your key.
 5. Samples and coverage: there's nothing for December 2025. June 2026 has only June 29 and 30 (summary only), August has the summary and price but no per-strike detail, and November has everything above. Your key works until December 10, so you can pull any of it yourself. GET https://api.zerogex.io/api/replay/sessions?symbol=SPX&limit=180 is the coverage manifest: every session with its count of stored minutes (390 is a full session, so short and gappy days show up) and whether per-strike detail is still on file. Then, for example, /api/replay/range?symbol=SPX&date=2026-08-12 returns a whole session with the levels as published, and /api/replay/frame?symbol=SPX&ts=2026-11-20T15:00:00Z&strike_limit=4000 returns one minute by strike and expiration. If it would help, I'll also send a list of every gap and empty level.
 
 I know this isn't the year you need. If it rules ZeroGEX out for now, cancel from your Account page before December 10 and you won't be charged. Either way, thank you for the careful questions. Several of them showed me where our history needs to be clearer.
@@ -242,19 +341,6 @@ I know this isn't the year you need. If it rules ZeroGEX out for now, cancel fro
 Best,
 Michael
 Founder, ZeroGEX
-
-## Alternative to point 4 (if you'd rather not grant retention yet)
-
-4. Private automated trading on your own account is fine. Our terms license the data for your personal use and don't currently address keeping downloads after a subscription ends; if you get to that point, ask me and I'll give you a written answer. Please don't redistribute it or share your key.
-
-## Optional paragraph (only if you decide to keep per-strike detail permanently)
-
-Add at the end of "Historical period":
-
-- One change as a result of your note: from [date], we keep the per-strike detail permanently instead of for 60 days, so it builds up the way the summary does.
-
-Also delete "As things stand, it won't build up to a year." from the second
-bullet.
 
 ## Follow-up queries (only if he asks)
 
