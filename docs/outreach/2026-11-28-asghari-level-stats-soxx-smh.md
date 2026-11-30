@@ -11,6 +11,10 @@ replying to the automatic "Quick note from Michael at ZeroGEX" email:
 > many points or to the next GEX level being XYZ, do you offer that? Is it
 > possible to get the GEX for SOXX or SMH?
 
+> **Status:** unsent. Revised Mon Nov 30 after the account check: they've
+> opened checkout three times for Basic annual at the sale price, so the last
+> paragraph now names that plan, and the NVDA line says it's live on any plan.
+
 ## The read
 
 - **A partial yes and a no. Say both up front.**
@@ -38,10 +42,17 @@ replying to the automatic "Quick note from Michael at ZeroGEX" email:
   of the Mag 7 as next, so the draft doesn't hint that chips are close. NVDA is
   the one chip stock we cover, and it has a free page. This is the first SOXX
   or SMH request on file; this note is the record of it.
-- **The sale fits, if nothing changed since.** The email they replied to goes
-  only to verified signups who never opened checkout, so they're a first-time
-  member. One line at the end, conditional on our symbols fitting. If you send
-  after Tuesday, December 1, delete that paragraph.
+- **They've tried to buy three times.** `make diagnose-user` (Mon Nov 30)
+  shows three checkouts for Basic annual at the Black Friday price, none
+  finished, no card attached: 3:17 and 4:13 PM ET Saturday, then 7:13 PM, two
+  minutes before they sent these questions. So the questions are likely what
+  stands between them and paying. Sunday's automatic recovery email ("Pick up
+  where you left off at ZeroGEX") already told them we noticed, so the draft
+  can name the plan.
+- **The sale fits.** They've never held a subscription
+  (`hasHeldSubscriptionBefore: no`). Basic annual is $99.50 for the first
+  year, then $199 (live pricing page). One line at the end. If you send after
+  Tuesday, December 1, delete it.
 - **Name.** The display name is just "M Asghari". "Marc" comes from the
   address. If you're unsure, open with "Hi,".
 
@@ -86,23 +97,31 @@ replying to the automatic "Quick note from Michael at ZeroGEX" email:
 9. **NVDA page.** https://zerogex.io/nvda-gamma-levels is free and "Delayed ~15
    minutes" (checked Sun Nov 29).
 10. **The sale.** Live pricing page, Sun Nov 29: "For new members who pay today
-    · Ends Tuesday, December 1", Basic $19.50 and Pro $29.50 a month for the
-    first 12 payments. It closes at 11:59 PM ET on Dec 1
-    (`docs/black-friday-2026-runbook.md`). The "Quick note" email goes to
-    "verified signups who never opened checkout"
-    (`docs/automated-emails-audit.md`).
+    · Ends Tuesday, December 1". Basic annual is $99.50 for the first year,
+    then $199. It closes at 11:59 PM ET on Dec 1
+    (`docs/black-friday-2026-runbook.md`).
+11. **The account, Mon Nov 30** (`make diagnose-user`): tier `public`, no
+    subscription, no card, nothing ever paid. Three `billing_checkout_started`
+    rows, each `tier=basic cadence=annual blackFriday=chosen`. The "Quick
+    note" went out Sat 6:32 PM ET, and the plain checkout-recovery email Sun
+    6:48 PM ET (`sendCheckoutRecoveryEmail` in `frontend/core/mailer.ts`).
+12. **Why they got the "Quick note" after opening checkout.** The Makefile
+    help and `docs/automated-emails-audit.md` say it goes to signups who
+    "never opened checkout", but its query only checks for no subscription
+    (the `SELECT` in `frontend/scripts/send-verified-never-paid.mts`). Not
+    for this reply; a separate fix.
 
-## Check first (10 seconds)
+## Check first (done Mon Nov 30)
 
-The last paragraph offers the sale, which only fits if they haven't started a
-trial or a plan since Saturday. Read-only:
+`stripe_subscription_id` was empty, so the sale paragraph stays. If you send
+after Monday, re-run it. Read-only:
 
 ```bash
 sudo sqlite3 -readonly /var/lib/zerogex/auth.db "SELECT email, tier, created_at, email_verified_at, stripe_subscription_id, subscription_status FROM users WHERE lower(email) = 'marc.asghari@gmail.com';"
 ```
 
-`stripe_subscription_id` should be empty. If it has a value, delete the last
-paragraph.
+If `stripe_subscription_id` has a value by then, they've bought or started a
+trial on their own: delete the last paragraph.
 
 ## Draft
 
@@ -117,9 +136,9 @@ On the statistics, partly. Every morning before the open, for SPX, SPY, QQQ, NDX
 
 What we don't publish is the average move after a level is crossed. The nearest we have is our study of how often call and put walls break once price reaches them. Across 737 tests over ten weeks this summer, S&P walls (SPX and SPY) held about two times in three within the hour, while Nasdaq walls (QQQ and NDX) were closer to a coin flip. The study also has the odds at 15, 30 and 45 minutes: https://zerogex.io/education/how-often-do-gamma-walls-break
 
-On SOXX and SMH: not today, sorry. ZeroGEX covers SPX, SPY, QQQ, NDX, the ES and NQ futures, and two stocks, NVDA and MSFT. I can't give you a date for SOXX or SMH, but I've noted the request, and if I add either one, I'll email you myself. The one chip stock we cover is NVDA, and its levels are free here, delayed about 15 minutes: https://zerogex.io/nvda-gamma-levels
+On SOXX and SMH: not today, sorry. ZeroGEX covers SPX, SPY, QQQ, NDX, the ES and NQ futures, and two stocks, NVDA and MSFT. I can't give you a date for SOXX or SMH, but I've noted the request, and if I add either one, I'll email you myself. The one chip stock we cover is NVDA. Its levels are live on any plan, and free here with about a 15-minute delay: https://zerogex.io/nvda-gamma-levels
 
-If the symbols we cover fit what you trade, our Black Friday sale takes 50% off your first year on any plan, through Tuesday, December 1. You pay when you subscribe instead of starting with the free trial, and the 7-day money-back guarantee still covers it: https://zerogex.io/pricing
+If Basic annual is still the plan you're considering, it's $99.50 for your first year in our Black Friday sale (then $199 a year), through Tuesday, December 1. The 7-day money-back guarantee covers it, so if ZeroGEX isn't the right fit, you can get a full refund from your Account page within 7 days of paying: https://zerogex.io/pricing
 
 Best,
 Michael
@@ -155,3 +174,6 @@ Founder, ZeroGEX
   https://zerogex.io/education/zerogex-vs-menthorq
 - **They start the trial, then ask for the sale price.** The page won't sell it
   mid-trial. It's your call, by hand (runbook section 6).
+- **They say checkout gave them trouble.** None of the three sessions took a
+  card. Look up the `cs_live_…` ids from `make diagnose-user` in the Stripe
+  Dashboard before you reply.
