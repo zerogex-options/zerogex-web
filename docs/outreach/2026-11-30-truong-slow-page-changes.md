@@ -3,10 +3,51 @@
 American English, and each paragraph in the draft is a single line, so it
 pastes straight into a mail client.
 
-> **Status (2026-11-30, about 9 AM ET):** server check run; our server was
-> fast for them, so the draft now includes that sentence. One follow-up reads
-> the saved copy (any time) and shows their device, which decides item 2 of the
-> draft. Send after that.
+> **Status (2026-11-30, late morning ET):** both checks run. They're on an
+> iPhone, and the Dashboard's big downloads were reaching it so slowly that
+> everything else queued behind them. The draft below is final for a phone and
+> says what we found. One change on our side is worth making (see "Worth
+> knowing"); the draft's optional line promises it only if you choose to do it.
+
+## Follow-up result (run Mon Nov 30, late morning ET)
+
+- **Device:** iPhone, mostly in Brave (1,599 requests), some in Safari (202).
+  The two browsers have separate sign-ins, which fits the fresh Google sign-in
+  at 6:55.
+- **What happened at 6:46 (D, first stretch).** They tapped Dashboard at about
+  6:46:33. Our server sent the page, and within about a second answered its
+  first dozen data requests. After that, almost nothing got through:
+  - Six requests (five signal cards and the session levels) were abandoned at
+    6:46:40.
+  - The first price check logged in the stretch came at 6:46:49, 15 seconds
+    after the page opened, with 0 bytes delivered.
+  - At 6:46:53 they reloaded. That cut off three big downloads that were
+    still running 19 seconds after the page opened: the chart's history, the
+    strike profile, and an option chain. Each had stopped at exactly 65,536
+    bytes. That's what a stalled transfer looks like: our side had sent all it
+    could and was waiting for the far end to take more.
+  - The option chain isn't used on the Dashboard. It's one of the background
+    preloads (`OptionChainPrewarm.tsx`).
+- **Even tiny replies were held up while those downloads ran (6:55).** Our app
+  recorded their page-view beacons for the Dashboard and About at 6:55:22 and
+  6:55:32 (`page_view_events`), but nginx didn't finish those same requests
+  until 6:55:27 and 6:55:35, so a reply with no content took 3 to 5 seconds to
+  get out. Account, opened at 6:55:45 right after the stuck downloads were cut
+  off, showed no lag: it loaded and reported in within the same second. The
+  phone itself is quick when the line is clear.
+- **499s (B)** are mostly the Dashboard's own data: session-closes 16, gamma
+  summary 11, volatility 7, technicals 5.
+- **C didn't work.** Background page preloads also show up as `?_rsc=`
+  requests, so they muddle the pairing. Everyone else came out at a 1 s median
+  with 90% within 16 s, and Truong looked the same. Ignore it; D is what shows
+  the problem.
+
+**The read:** our server answered in milliseconds, but data from it reaches
+their phone very slowly. The Dashboard and the Gamma Terminal pull the most
+data at once, so they're the slowest, and while those downloads run, every
+other request waits behind them, including the next page. That's the "10
+seconds on every page change". It's the same signature as Mircea in September,
+whose strike profile trickled in at about 9 KB a second.
 
 ## Server check result (run Mon Nov 30, about 9 AM ET)
 
@@ -77,11 +118,10 @@ From Đinh Quốc Trường, who signs "Truong" (abcdxyzdkmm@gmail.com), subject
   Until the server's answer arrives, the old page just sits there with no sign
   the click registered. That doesn't cause 10 s, but on a slow connection it
   makes every second of the wait look like a frozen site. See "Worth knowing".
-- **Their screenshots will settle it.** They offered network timings. The
-  Timing tab of a single page change shows where the time goes, and a minute on
-  a different connection tells their own network apart from the route to us.
-  The draft
-  asks for both, plus Cloudflare's one-page summary of their connection.
+- **What's left to find out** is which leg is slow: their connection, or the
+  route from Vietnam to our server. They're on an iPhone, so there's no Timing
+  tab. The draft asks for Cloudflare's one-page summary of their connection and
+  a try on a different connection instead.
 
 ## Check our side (run Mon Nov 30; results above)
 
@@ -165,9 +205,8 @@ done
 
 What the results mean:
 
-- **A.** `Windows` or `Macintosh` with Chrome or Edge: send the draft as is.
-  `Android` or `iPhone`: they can't open the developer tools on a phone, so
-  replace item 2 of the draft with the phone version under the draft.
+- **A.** Their device. It came back iPhone, so the draft is written for a
+  phone: there are no developer tools to ask about.
 - **B.** Which requests their browser gave up on. If the top ones are the
   chart's history (`strike-profile-timeseries`, `historical`, `technicals`),
   the Dashboard's heavy first load is what isn't getting through.
@@ -177,71 +216,83 @@ What the results mean:
   Cloudflare, and the beacon's trip back, with no server time in it. It's
   counted in whole seconds. Everyone else's should be 0 to 1 s. If Truong's
   are several seconds, that's the 10 seconds, and it's their connection or the
-  route, not our server.
+  route, not our server. **In practice this was too noisy to use** (see the
+  follow-up result): background page preloads are `?_rsc=` requests too.
 - **D.** The detail behind C for two stretches: the 6:46 to 6:47 Dashboard
   visits, and the Dashboard, About and Account clicks at 6:55. Paste the output
   to Claude to read.
 
 ## Draft
 
+Final for a phone. One line is optional: keep it only if you decide to make the
+change in "Worth knowing".
+
 **Subject:** Re: Laggy platform
 
 Hi Truong,
 
-Thanks for the clear write-up. Short answers: it isn't a known issue, I'm looking into your case specifically, and I'll be able to give you a timeline once I know where the time goes. The details you offered are exactly what will tell me.
+Thanks for the clear write-up. Short answers: it isn't a known issue, I've already found part of the cause, and I'll be able to give you a timeline once I know the rest.
 
-On my end the servers are running normally. When I test, a page change finishes in under a second, even when I simulate a long-distance connection. I also checked our server records for your visits today, and our servers answered almost all of your requests in a fraction of a second. So something is adding time between our servers and your screen, and I'd like to find it.
+I looked at our records for your recent visits. Our servers answered almost all of your requests in a fraction of a second, so the time isn't being spent on our side. What I can see is that the larger pieces of data, such as the chart history on the Dashboard, are reaching your phone very slowly: when you opened the Dashboard, some of it was still downloading almost 20 seconds later. While that downloads, everything else waits behind it, including the next page you tap, which is why every click feels slow.
 
-Could you send me these?
+Two things would help me find out where it's being slowed down:
 
-1. Open zerogex.io/cdn-cgi/trace in the browser where it's slow and paste what the page shows. It's a short summary from Cloudflare, the network our site runs through, of how your browser reaches us. Please also tell me your browser and device, whether you're on home Wi-Fi, an office network or mobile data, and whether a VPN or an antivirus that scans web traffic is running.
-2. In Chrome, press F12 and open the Network tab. Right-click any column header and turn on "Protocol". Then click a page in the left menu, such as the Dashboard, and once it has loaded, take a screenshot of the list. Then click the row whose name contains "_rsc" and take a screenshot of its Timing tab.
-3. If you can, try a few page changes on a different connection, for example your phone's mobile data instead of Wi-Fi. If they're fast there, the cause is most likely your usual connection. If they're still slow, it's more likely the route between you and our servers, and that's on me to look into.
+1. Open zerogex.io/cdn-cgi/trace on your phone and send me a screenshot of the page. It's a short summary from Cloudflare, the network our site runs through, of how your phone reaches us. Please also tell me whether you're on Wi-Fi or mobile data, and whether a VPN is on.
+2. If you can, try the Dashboard on a different connection, for example mobile data instead of Wi-Fi, or a computer on another network. If it's fast there, the cause is most likely your usual connection. If it's still slow, it's more likely the route between you and our servers, and that's on me to look into.
 
-I'll reply the same day I hear back with what I found and what I'm doing about it.
+[Optional, only if you're making the change: I'm also changing the site so it downloads less in the background, which will help anyone on a slower connection.]
+
+I'll reply the same day I hear back with what I found.
 
 Best,
 Michael
 Founder, ZeroGEX
-
-**Phone version of item 2**, if follow-up A shows `Android` or `iPhone`:
-
-2. If you have a computer handy, try the same page changes on it, on the same connection, and tell me whether they're just as slow.
 
 ## If they reply
 
 - **Trace page.** `loc` is their country. `colo` is the Cloudflare site they
   reach us through, as an airport code: `SGN` or `HAN` is in Vietnam, `SIN` or
   `HKG` is nearby, and `LAX` or `SJC` means their traffic crosses the Pacific
-  before it even reaches Cloudflare. `http=http/1.1` usually means security
-  software is scanning their HTTPS. `warp=on` means Cloudflare's VPN app.
-- **Long "Queueing" or "Stalled".** Their browser is holding requests back,
-  usually because of `http/1.1` in the Protocol column. Ask them to pause the
-  HTTPS scanning in their antivirus for a few minutes and try again.
-- **Long "Waiting for server response" on the `_rsc` row, with check 2 fast.**
-  The time is lost on the route. If mobile data is just as slow, it's the route
-  rather than their home network. The one lever on our side is Cloudflare's
-  paid Argo Smart Routing, which carries traffic from their nearby Cloudflare
-  site to our server over Cloudflare's own network. Not worth buying for one
-  report. Worth a trial if more members in that region report the same.
-- **Long "Content Download".** Their bandwidth. Ask whether a light page, such
-  as an education article, is also slow. If it isn't, the data-heavy pages are
-  the problem, and that's worth a look on our side.
-- **Long "Waiting for server response" with check 2 slow.** Ours. Paste both to
-  Claude before replying.
-- **Fast on the other connection.** Their usual network or provider. Nothing
-  to fix on our side. Say so plainly, and offer to recheck if it changes.
+  before it even reaches Cloudflare. `warp=on` means Cloudflare's VPN app.
+  `http=http/3` would mean HTTP/3 is back on for the site, which it shouldn't
+  be.
+- **Fast on the other connection.** Their usual network or provider. Say so
+  plainly, and offer to recheck if it changes.
+- **Just as slow everywhere, and `colo` is `HAN` or `SGN`.** The slow leg is
+  Cloudflare's trip from Vietnam to our US server. The one lever there is
+  Cloudflare's paid Argo Smart Routing, which carries that leg over
+  Cloudflare's own network. Not worth buying for one report. Worth a trial if
+  more members in Asia report the same.
+- **Just as slow everywhere, and `colo` is far away** (`HKG`, `SIN`, `LAX`,
+  `SJC`). Viettel's route to Cloudflare is the long leg. Nothing we can change
+  there, and Argo wouldn't help it. Tell them honestly.
+- **Fast on a computer, slow on the phone, same connection.** Something
+  specific to the phone or browser. Ask them to try Safari if they were in
+  Brave, or the reverse.
 
 ## Worth knowing (can wait)
 
-- **Show a click right away.** A loading state for page changes would make a
-  click visibly do something at once: a `loading.tsx` for member routes, or the
-  sidebar's internal entries as `<Link>`s with `useLinkStatus`, which
-  `app/scorecard/SessionCard.tsx` already uses. It doesn't make a slow
-  connection faster. It stops a slow one from looking broken. Worth doing if
-  Truong's timings show the page request itself is the slow part, or if more
-  members abroad report this. It changes every page, so test it before it
-  ships.
+- **Cut the background preloads. This is the change worth making.** On every
+  full page load, a member's browser downloads option chains and technicals for
+  SPY, SPX, QQQ and NDX (`OptionChainPrewarm.tsx`,
+  `TechnicalSnapshotPrewarm.tsx`) for pages they may never open, and the
+  technicals reload every 5 minutes for as long as the tab is open. They wait
+  for the phone's processor to be idle, not for the page's data to arrive, so on
+  a slow connection they start while the page's own data is still downloading.
+  One of Truong's stuck downloads at 6:46 was one of these option chains. Each
+  chain was at least 64 KB (it was cut off there), and each technicals answer
+  is 22 to 31 KB, so the preloads add at least a third of a megabyte to every
+  full page load. Cost: the Strategy Builder's first open in a tab gets 1 to 3 s
+  slower for everyone, which is what the preload was added to avoid. A middle
+  ground is to preload only the symbol on screen, or only after the page's own
+  data has landed. Truong is the second member abroad with this signature, and
+  the September note said to look at the first load if it happened again.
+- **Show a click right away.** A loading state for page changes (a
+  `loading.tsx` for member routes, or the sidebar's internal entries as
+  `<Link>`s with `useLinkStatus`, as `app/scorecard/SessionCard.tsx` already
+  does) would make a click visibly do something at once. It doesn't move data
+  any faster, so it comes after the item above. It changes every page, so test
+  it before it ships.
 - **nginx still logs no request time** (open since September). With
   `$request_time` in the log format, the next "it's slow" could be answered
   from our side, including how long the page changes took.
