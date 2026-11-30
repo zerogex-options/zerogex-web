@@ -11,9 +11,10 @@ replying to the automatic "Quick note from Michael at ZeroGEX" email:
 > many points or to the next GEX level being XYZ, do you offer that? Is it
 > possible to get the GEX for SOXX or SMH?
 
-> **Status:** unsent. Revised Mon Nov 30 after the account check: they've
-> opened checkout three times for Basic annual at the sale price, so the last
-> paragraph now names that plan, and the NVDA line says it's live on any plan.
+> **Status:** sent Mon Nov 30, as revised after the account check (they'd
+> opened checkout three times for Basic annual at the sale price). They wrote
+> back the same day with one more question, on alerts: see "Follow-up: alerts"
+> at the end. That answer is unsent.
 
 ## The read
 
@@ -177,3 +178,112 @@ Founder, ZeroGEX
 - **They say checkout gave them trouble.** None of the three sessions took a
   card. Look up the `cs_live_…` ids from `make diagnose-user` in the Stripe
   Dashboard before you reply.
+
+## Follow-up: alerts (Mon Nov 30)
+
+Same thread, after the reply above went out:
+
+> This is great, and helpful - thanks!
+> One last question, can I set up alerts if a level is hit to receive a
+> notification?
+> Thanks again!
+> Marc
+
+They signed "Marc", so the name is confirmed.
+
+### The read
+
+- **Yes, for the call and put walls, and it comes with Basic.** Wall alerts
+  (launched in October) fire when price hits a wall, breaks it or bounces off
+  it, in the app, by email or in their own Discord or Slack channel. Lead with
+  the yes.
+- **Say plainly what isn't covered.** No alert on the gamma flip or on a price
+  they pick, and text messages show as "Coming soon" with no date.
+- **Point to the phone.** "Receive a notification" probably means away from
+  the screen. Desktop notifications only show while ZeroGEX is open in a
+  browser tab, so the draft names email and Discord or Slack for the phone.
+- **Tie it to the study they liked.** Hit alerts carry the symbol's 60-minute
+  break rate where the sample is large enough, the same measure as the wall
+  study.
+- **NVDA only if you confirm it.** The alerts page's upgrade text and its
+  fallback list say SPY, QQQ, SPX and NDX. A code comment says NVDA was
+  switched on later on the server (the deep-link block in
+  `frontend/app/account/alerts/WallAlertsClient.tsx`), but the real list lives
+  in zerogex-oa (`src/alerts/config.py`), which this session couldn't open.
+  The check below settles it, and for a chip trader it's worth a line.
+- **One line on the sale's end.** "One last question" means they're close to
+  deciding, and the sale price ends Tuesday at 11:59 PM ET. It's a fact, not
+  pressure. Delete it if they've subscribed or you send after Dec 1.
+- **Left out:** the Pro API stream for alerts (they aren't building a
+  program), the noise-filter profiles by name, and the daily cap.
+
+### Verified
+
+1. **What fires.** `frontend/core/wallAlerts.ts`: `WallEventKind` is `hit`,
+   `break` or `hold`, on a call or put wall ("Wall hit", "Wall broke", "Wall
+   held", with "Bounced to {price}" on a held put wall).
+2. **Basic.** `frontend/core/basicWall.ts`: "wall alerts, which come with every
+   paid plan". The alerts page's upgrade card: "Wall alerts are part of
+   Basic".
+3. **Symbols.** `frontend/app/account/alerts/WallAlertsClient.i18n.ts`:
+   "SPY, QQQ, SPX and NDX", and "Trading ES or NQ? Set the alert on SPX or
+   NDX — futures walls are implied from the index options." The live list
+   comes from the server (`config.data.symbols`).
+4. **Channels.** `WALL_CHANNELS`: in-app, email, webhook (shown as "Discord or
+   Slack") and SMS (shown as "Coming soon"). Desktop notifications show "when
+   an alert arrives while ZeroGEX is open in another tab".
+5. **Hours.** "Alerts run during the regular session, 9:30 AM–4:00 PM ET",
+   every trading day until paused or deleted, or for one session with "Today
+   only".
+6. **Quiet by design.** One alert per approach, breaks confirmed on
+   consecutive 1-minute closes, and a minimum-strength setting
+   (`docs/newsletters/2026-10-wall-alerts.txt` and the page copy).
+7. **The history line.** `frontend/core/wallAlerts.ts`: "History: {symbol}
+   {side} walls broke within {horizon} min of a test {pct} of the time.",
+   added to hit alerts when the odds are present.
+8. **Walls only.** A rule is a symbol and a side (call, put or both). There's
+   no rule type for the gamma flip or a custom price.
+
+### Check first (optional, 10 seconds)
+
+Signed in, open https://zerogex.io/account/alerts, start a new alert and open
+the symbol menu. If NVDA is listed, change "Alerts work on SPX, SPY, QQQ and
+NDX" to "Alerts work on SPX, SPY, QQQ, NDX and NVDA".
+
+If they might have subscribed since your last reply, re-run the account check
+above. If `stripe_subscription_id` has a value, delete the last paragraph
+before the sign-off.
+
+### Draft
+
+**Subject:** Re: Quick note from Michael at ZeroGEX
+
+```
+Hi Marc,
+
+Glad it helped!
+
+Yes, for the call and put walls. Pick a symbol and a wall, and ZeroGEX alerts you when price hits it, breaks through it or bounces off it. Alerts work on SPX, SPY, QQQ and NDX. For ES or NQ, you set them on SPX or NDX, since the futures levels come from the index options.
+
+They're built to stay quiet: price chopping around a wall is one alert, not dozens, and you can set a minimum wall strength so small walls never ping you. Where we have enough history, a hit alert also tells you how often that symbol's walls have broken within the hour of a test, the same measure as the wall study I sent you.
+
+You can get them in the app, by email, or in your own Discord or Slack channel. Email, Discord and Slack can all reach your phone, and there are desktop notifications while ZeroGEX is open in your browser. Alerts run during the regular session, 9:30 AM to 4:00 PM Eastern, and come with Basic. You set them up here: https://zerogex.io/account/alerts
+
+They don't cover the gamma flip or a price you pick, and text messages are coming but don't have a date yet.
+
+Just so you don't miss it: the Black Friday price ends Tuesday, December 1, at 11:59 PM Eastern.
+
+Best,
+Michael
+Founder, ZeroGEX
+```
+
+### If they reply
+
+- **They subscribe and ask how to set one up.** Account → Wall alerts, or the
+  bell on a wall card on the Main Dashboard, which opens the editor
+  prefilled. Balanced is the recommended starting point.
+- **Alerts feel too frequent or too rare.** Responsive warns earliest,
+  Conservative sends the fewest; the strength setting cuts small walls.
+- **They want alerts on the flip, their own price, or SOXX/SMH.** Not built,
+  no date. Note the request here.
