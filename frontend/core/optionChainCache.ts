@@ -5,7 +5,7 @@
  * server-side), and useApiData resets state on every mount, so without a
  * cache here every navigation back to the page paid the full network +
  * server cost. The page hydrates state from this map synchronously on
- * remount, and OptionChainPrewarm warms it for the common tickers as soon
+ * remount, and OptionChainPrewarm warms it for the symbol on screen as soon
  * as the app shell mounts.
  *
  * Types live alongside the cache because (a) only this file and the page

@@ -312,10 +312,11 @@ export default function ClientLayout({
       }}
     >
       {/* The prewarms fill the technicals and option-chain caches for the
-          member tools. Both endpoints sit behind the Basic tier gate, so for an
-          anonymous reader of an education or help page they are eight
-          requests that are all rejected: nothing warms, and the free pages
-          pay for the round trips. Members keep the warm caches they had. */}
+          member tools, for the symbol on screen. Both endpoints sit behind the
+          Basic tier gate, so for an anonymous reader of an education or help
+          page they are requests that are all rejected: nothing warms, and the
+          free pages pay for the round trips. Members keep the warm caches they
+          had. */}
       {canPrewarm && (
         <>
           <TechnicalSnapshotPrewarm />

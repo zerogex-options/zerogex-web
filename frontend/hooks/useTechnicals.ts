@@ -375,8 +375,8 @@ export function useTechnicals(symbol: string, enabled = true): UseTechnicalsResu
 /**
  * Kick off the 5-min background reload for a symbol's technicals cache
  * without keeping a foreground subscription. Used by the global
- * pre-warm component so caches start filling for every supported
- * ticker as soon as the app mounts, not only after the first visit
+ * pre-warm component so the cache for the symbol on screen starts
+ * filling as soon as the app mounts, not only after the first visit
  * to the technicals page.
  */
 export function prewarmTechnicals(symbol: string): void {
