@@ -3,9 +3,38 @@
 American English, and each paragraph in the draft is a single line, so it
 pastes straight into a mail client.
 
-> **Status (2026-11-30):** read done, draft ready. The server check below is
-> optional. If you want it, run it today: the logs from their last visit roll
-> off within hours.
+> **Status (2026-11-30, about 9 AM ET):** server check run; our server was
+> fast for them, so the draft now includes that sentence. One follow-up reads
+> the saved copy (any time) and shows their device, which decides item 2 of the
+> draft. Send after that.
+
+## Server check result (run Mon Nov 30, about 9 AM ET)
+
+The account is `quangduy21102003@gmail.com` (`user_48ae3ac66236bc16a00b3c8b`),
+not the address the email came from. The timing fits: it was on the site until
+7:04 AM ET, 14 minutes before the email, and on Friday it spent most of its
+time on the Gamma Terminal (`/chart`) and My Dashboard.
+
+- **Where:** Viettel, Hanoi, Vietnam, over IPv6
+  (`2401:d800:b2e:8979:74f5:c779:4a44:47b2`).
+- **Our server was fast:** 338 data requests, median 6 ms, 95% under 0.14 s.
+  The slowest was one strike-profile request at 2.5 s (06:47:05).
+- **When:** 6:17 to 7:04 AM ET, which is 6:17 to 7:04 PM in Hanoi. Five
+  Dashboard visits of 10 to 37 seconds each, plus Account, About, Search and
+  Pricing.
+- **Requests their browser gave up on (499s)** cluster in the minutes they had
+  the Dashboard open: 24 at 6:18 to 6:19, 20 at 6:46 to 6:47, 34 at 6:55 to
+  6:57. The follow-up shows which ones.
+- **Price checks per minute (check 3) don't tell us anything here.** My reading
+  guide below was wrong, and it's now corrected: while the live price feed is
+  working, the page asks for the price only every 5 seconds
+  (`LIVE_MODE_HEARTBEAT_MS` in `hooks/useApiData.ts`). That makes about 12 a
+  minute normal, and their 0 to 13 a minute fits either a healthy or a slow
+  connection.
+
+So the 10 seconds is lost between Hanoi and our server, not in it. The
+follow-up below measures how much of it each page change takes, compared with
+everyone else's in the same hours.
 
 ## What they wrote
 
@@ -39,9 +68,8 @@ From Đinh Quốc Trường, who signs "Truong" (abcdxyzdkmm@gmail.com), subject
   multiplying the delay. That was the pattern in September
   (`2026-09-28-trial-cancel-slow-page-mircea.md`): our API answered in
   milliseconds while the member's connection held requests for seconds.
-- **Where they are is a guess so far.** The name is Vietnamese, which is where
-  the Southeast Asia numbers come from. Check 1 below and item 1 in the draft
-  show where they actually connect from.
+- **Where they are: Hanoi, on Viettel** (server check, above). So the
+  Southeast Asia numbers apply.
 - **Our part: a click looks like it did nothing.** The sidebar's internal
   entries are buttons that call `router.push` (`components/Navigation.tsx`),
   so the sidebar loads nothing ahead of the click, and none of its pages has a
@@ -54,14 +82,15 @@ From Đinh Quốc Trường, who signs "Truong" (abcdxyzdkmm@gmail.com), subject
   mobile data tells their own network apart from the route to us. The draft
   asks for both, plus Cloudflare's one-page summary of their connection.
 
-## Check our side (optional, today)
+## Check our side (run Mon Nov 30; results above)
 
 Run on the box. It only reads. It saves a few MB to your home folder and
 changes nothing else. The API journal holds roughly half a day and nginx about
-eight hours, so this only covers a recent visit.
+eight hours, so this only covers a recent visit. The account address is below;
+the email came from a different one.
 
 ```bash
-EMAIL=abcdxyzdkmm@gmail.com
+EMAIL=quangduy21102003@gmail.com
 D=~/incident-2026-11-30-truong-slow-pages; mkdir -p "$D" && cd "$D"
 U=$(sqlite3 -readonly /var/lib/zerogex/auth.db "SELECT id FROM users WHERE email='$EMAIL';")
 echo "== Account: ${U:-no account with that address; run make diagnose-user EMAIL=$EMAIL}"
@@ -86,26 +115,71 @@ What the results mean:
 
 - **No account, or "none found" everywhere.** Either the account is under a
   different address or they haven't visited within the log window. Send the
-  draft without the optional sentence.
+  draft without its server-records sentence.
 - **1.** Their address, and the country and network if `whois` is installed. If
   it isn't Southeast Asia, the distance numbers above don't apply. The draft
   still works.
 - **2. Median in the tens of milliseconds and the slowest under about 2 s:**
-  our server was fast for them. Add the optional sentence to the draft. **A
+  our server was fast for them. Keep the draft's server-records sentence. **A
   median of a second or more, or many requests over 5 s:** that would hit other
-  members too. Don't send the optional sentence. Paste the output to Claude.
-- **3.** The page asks for the price about once a second for each symbol on
-  screen, and a poll waits for its answer before asking again. Around 60 price
-  checks a minute while they were on means their round trips took under a
-  second. Far fewer means each one took several seconds to get to us and back.
-  A few 499s are normal, because a page change cancels the old page's
-  requests. Dozens a minute are worth pasting to Claude.
+  members too. Drop that sentence and paste the output to Claude.
+- **3.** Shows the minutes they were on and how many requests their browser
+  gave up on (499). Don't read round-trip time from the price-check column. An
+  earlier version of this note did, and it was wrong: while the live price
+  feed is working, the page asks only every 5 seconds, so about 12 a minute is
+  normal whatever the connection. With the feed down it asks every second. A
+  few 499s are normal, because a page change cancels the old page's requests.
+  Dozens a minute are worth pasting to Claude.
 - **4.** When they were on and which pages they opened. The seconds column is
   time on the page, not load time.
 
 The page changes themselves are served by the website and never reach the
-API's log, and nginx records no timing, so nothing on the box shows how long a
-page change took. Check 2 covers the data requests that follow each one.
+API's log, and nginx records no timing. The follow-up below gets at it another
+way.
+
+## Follow-up check (any time; reads the saved copy)
+
+The first check saved nginx's log in `~/incident-2026-11-30-truong-slow-pages`,
+so this works after the live logs have rolled. It only reads.
+
+```bash
+cd ~/incident-2026-11-30-truong-slow-pages
+IP=2401:d800:b2e:8979:74f5:c779:4a44:47b2
+echo "== A. Their browser and device"
+zcat nginx.txt.gz | awk -v ip="$IP" '$1==ip' | awk -F'"' '{print $6}' | sort | uniq -c | sort -rn | head -3
+echo "== B. Their requests that gave up (499), by address"
+zcat nginx.txt.gz | awk -v ip="$IP" '$1==ip && $9==499 {split($7,p,"?"); print p[1]}' | sort | uniq -c | sort -rn | head -8
+echo "== C. Seconds from a page leaving our server to the browser reporting it open"
+zcat nginx.txt.gz | awk 'index($4,"[30/Nov/2026:")==1 {split(substr($4,14,8),h,":"); s=h[1]*3600+h[2]*60+h[3]; if ($6=="\"GET" && index($7,"_rsc=")) last[$1]=s; else if ($6=="\"POST" && $7=="/api/analytics/page-view" && ($1 in last) && s>=last[$1] && s-last[$1]<=30) {print $1, s-last[$1]; delete last[$1]}}' > page-change-gaps.txt
+echo "  Truong: $(awk -v ip="$IP" '$1==ip{printf "%s ", $2}' page-change-gaps.txt)"
+awk -v ip="$IP" '$1!=ip{print $2}' page-change-gaps.txt | sort -g | awk '{a[NR]=$1} END{if(!NR){print "  everyone else: none"; exit} k=int(NR*0.9); if(k<NR*0.9)k++; printf "  everyone else: %d page changes, median %d s, 90%% within %d s\n", NR, a[int((NR+1)/2)], a[k]}'
+echo "== D. Two stretches, second by second (first request to each address only)"
+zcat nginx.txt.gz | awk -v ip="$IP" '$1==ip && index($4,"[30/Nov/2026:")==1 {print substr($4,14,8), $0}' | sort -s -k1,1 > customer-nginx.txt
+for W in "06:46:20 06:47:15" "06:55:05 06:55:55"; do
+  set -- $W
+  echo "  -- $1 to $2 ET"
+  awk -v a="$1" -v b="$2" '$1>=a && $1<=b {split($8,p,"?"); k=p[1]; if (index($8,"_rsc=")) k=k"?_rsc"; if (k ~ /_rsc|page-view|auth\/session|ws\/ticket/ || !seen[k]++) printf "  %s %-4s %s %7s  %s\n", $1, substr($7,2), $10, $11, k}' customer-nginx.txt
+done
+```
+
+What the results mean:
+
+- **A.** `Windows` or `Macintosh` with Chrome or Edge: send the draft as is.
+  `Android` or `iPhone`: they can't open the developer tools on a phone, so
+  replace item 2 of the draft with the phone version under the draft.
+- **B.** Which requests their browser gave up on. If the top ones are the
+  chart's history (`strike-profile-timeseries`, `historical`, `technicals`),
+  the Dashboard's heavy first load is what isn't getting through.
+- **C.** A page change leaves our server as a `?_rsc=` request, and the page
+  reports itself open with a page-view beacon once it's on screen. The gap
+  between the two is the page's trip to their browser, its code files from
+  Cloudflare, and the beacon's trip back, with no server time in it. It's
+  counted in whole seconds. Everyone else's should be 0 to 1 s. If Truong's
+  are several seconds, that's the 10 seconds, and it's their connection or the
+  route, not our server.
+- **D.** The detail behind C for two stretches: the 6:46 to 6:47 Dashboard
+  visits, and the Dashboard, About and Account clicks at 6:55. Paste the output
+  to Claude to read.
 
 ## Draft
 
@@ -115,7 +189,7 @@ Hi Truong,
 
 Thanks for the clear write-up. Short answers: it isn't a known issue, I'm looking into your case specifically, and I'll be able to give you a timeline once I know where the time goes. The details you offered are exactly what will tell me.
 
-On my end the servers are running normally. When I test, a page change finishes in under a second, even when I simulate a long-distance connection. [Optional, only if check 2 came back fast: I also checked our server records for your recent visits, and our servers answered your requests in a fraction of a second.] So something is adding time between our servers and your screen, and I'd like to find it.
+On my end the servers are running normally. When I test, a page change finishes in under a second, even when I simulate a long-distance connection. I also checked our server records for your visits today, and our servers answered almost all of your requests in a fraction of a second. So something is adding time between our servers and your screen, and I'd like to find it.
 
 Could you send me these?
 
@@ -128,6 +202,10 @@ I'll reply the same day your screenshots arrive with what I found and what I'm d
 Best,
 Michael
 Founder, ZeroGEX
+
+**Phone version of item 2**, if follow-up A shows `Android` or `iPhone`:
+
+2. If you have a computer handy, try the same page changes on it, on the same connection, and tell me whether they're just as slow.
 
 ## If they reply
 
@@ -166,3 +244,10 @@ Founder, ZeroGEX
 - **nginx still logs no request time** (open since September). With
   `$request_time` in the log format, the next "it's slow" could be answered
   from our side, including how long the page changes took.
+- **Vietnam's international links have been patchy this year.** On Aug 25, two
+  undersea cables (SJC2 and AAE-1) failed at once while a third (AAG) was still
+  under repair, and some repairs were reported as running into November
+  ([VTC News, Aug 28](https://vtcnews.vn/bon-tuyen-cap-quang-bien-ket-noi-internet-viet-nam-di-quoc-te-cung-gap-su-co-ar1036887.html),
+  [VOV](https://english.vov.vn/en/society/four-undersea-cables-hit-faults-vietnams-international-internet-slows-locally-post1328208.vov)).
+  I couldn't confirm the state this week, so it stays out of the reply. If
+  Truong's results point at the route, it's a likely reason.
