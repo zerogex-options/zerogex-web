@@ -51,7 +51,7 @@ Quando una scheda mostra un trattino al posto di un numero, la nota sotto spiega
 
 Una scheda Pin Strike che riporta **Far · no nearby pin** mostra comunque lo strike e la sua distanza, in un colore attenuato. Il pin del modello è lontano dal prezzo, quindi non c'è un pin vicino. Passa il mouse sulla scheda per vedere quanto è lontano. Vedi [Pin Strike](/help/platform/gamma-terminal#pin-strike).
 
-I membri trovano qui tre cose in più. Su desktop, passa il mouse sulla striscia per far comparire le frecce con cui passare da un simbolo all'altro; su smartphone, scorrila con il dito. Tutta la pagina cambia di conseguenza. La campanella sulle schede Call Wall e Put Wall imposta un [avviso](/help/platform/alerts) per quando il prezzo raggiunge quel wall. E la scheda Pin Strike indica da quanto tempo tiene il pin attuale, come in "Held since 09:41".
+I membri trovano qui tre cose in più. Su desktop, passa il mouse sulla striscia per far comparire le frecce con cui passare da un simbolo all'altro; su smartphone, scorrila con il dito. Tutta la pagina cambia di conseguenza. La campanella sulle schede Call Wall e Put Wall imposta un [avviso](/help/platform/wall-alerts) per quando il prezzo raggiunge quel wall. E la scheda Pin Strike indica da quanto tempo tiene il pin attuale, come in "Held since 09:41".
 
 ## Gamma Ladders e lo Strike Panel
 

@@ -129,7 +129,7 @@ const FAQ_DATA: FAQCategory[] = [
       {
         id: 'signal-alerts',
         q: 'Do I get alerts when signals fire?',
-        a: 'In-app. When an Advanced signal crosses its threshold, its card on the Advanced Signal Dashboard switches from Stand by to Triggered, and each signal\'s Event Timeline charts its history. ZeroGEX does not currently send signal alerts by SMS, push, or email. The one exception is TradeWorkz™ (Pro, beta): follow a bot and you can get its entry and exit notifications in-app or by email, managed from Account → Notifications.',
+        a: 'In-app. When an Advanced signal crosses its threshold, its card on the Advanced Signal Dashboard switches from Stand by to Triggered, and each signal\'s Event Timeline charts its history. ZeroGEX does not currently send signal alerts by SMS, push, or email. The one exception is TradeWorkz™ (Pro, beta): follow a bot and you can get its entry and exit notifications in-app or by email, managed from Account → Notifications. Separately, on every paid plan, <a href="/help/platform/wall-alerts">wall alerts</a> tell you when price hits, breaks or bounces off a call or put wall: in the app, by email, or in Discord or Slack.',
       },
       {
         id: 'signal-accuracy',

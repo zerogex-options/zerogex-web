@@ -10,7 +10,7 @@ ZeroGEX versendet drei Arten von E-Mails:
 
 1. **Konto und Abrechnung** - E-Mail-Verifizierung, Passwort-Zurücksetzung, deine Willkommens-E-Mail, Erinnerungen vor dem Ende der Testphase und vor Verlängerungen, Zahlungsprobleme sowie Bestätigungen von Kündigungen, Erstattungen und Empfehlungsguthaben. Diese sind essenziell - du kannst sie nicht deaktivieren, solange du ein Konto hast.
 2. **Produkt-Updates und Angebote** - gelegentliche Produktneuigkeiten und einige einmalige Erinnerungen oder Angebote. Diese sind optional.
-3. **E-Mails, die du selbst abonnierst** - die kostenlose tägliche Levels-E-Mail und TradeWorkz™-Bot-Benachrichtigungen. Diese erhältst du nur, wenn du dich dafür entscheidest, und du kannst sie jederzeit beenden (siehe unten).
+3. **E-Mails, die du selbst abonnierst** - die kostenlose tägliche Levels-E-Mail, E-Mails zu [Wand-Alarmen](/help/platform/wall-alerts) und TradeWorkz™-Bot-Benachrichtigungen. Diese erhältst du nur, wenn du dich dafür entscheidest, und du kannst sie jederzeit beenden (siehe unten).
 
 Wir versenden keine täglichen Marketing-Zusammenfassungen per E-Mail. Wir geben deine E-Mail-Adresse nicht an Dritte weiter.
 
@@ -28,6 +28,7 @@ Bis zur Verifizierung kannst du keine Testphase starten und kein Abonnement absc
 
 - **Produkt-Updates und Angebote** - klicke auf den Abmeldelink am Ende der E-Mail oder auf die Abmelde-Schaltfläche deiner Mail-App. Ein Klick beendet Produkt-Updates und Angebote. Einige einmalige Erinnerungen enthalten den Link nicht, werden aber jeweils nur ein einziges Mal gesendet.
 - **Die tägliche Levels-E-Mail** - melde dich am Ende einer beliebigen Ausgabe ab.
+- **Wand-Alarme** - klicke am Ende einer Alarm-E-Mail auf **Stop wall-alert emails** oder auf die Abmelde-Schaltfläche deiner Mail-App, um E-Mails für alle deine Wand-Alarme abzuschalten. In der App laufen sie weiter. Um E-Mails nur für einen Alarm abzuschalten, entferne auf der Seite [Wand-Alarme](/account/alerts) bei diesem Alarm den Haken bei **E-Mail**.
 - **TradeWorkz™-Bot-Benachrichtigungen** - öffne **Benachrichtigungen verwalten** auf der Seite [Konto](/account), um E-Mails für einzelne Bots abzuschalten (oder alle auf einmal mit **Alle E-Mails deaktivieren**), oder entfolge dem Bot.
 
 E-Mails zu Konto und Abrechnung werden davon unberührt fortgesetzt - das ist eine Voraussetzung für ein kostenpflichtiges Konto.
@@ -48,3 +49,4 @@ Falls dir etwas verdächtig vorkommt, leite es an [support@zerogex.io](mailto:su
 
 - [Kontoeinstellungen](/help/platform/account)
 - [Signal-Benachrichtigungen](/help/platform/alerts)
+- [Wand-Alarme](/help/platform/wall-alerts)

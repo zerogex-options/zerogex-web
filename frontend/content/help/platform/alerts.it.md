@@ -4,6 +4,8 @@
 
 ---
 
+> Questa pagina riguarda i trigger dei segnali, che compaiono solo nell'app. Per sapere quando il prezzo raggiunge un muro call o put, lo rompe o ci rimbalza, usa gli [avvisi sui muri](/help/platform/wall-alerts): una funzione a parte, inclusa in tutti i piani a pagamento, che ti avvisa nell'app, via email o nel tuo canale Discord o Slack.
+
 ## Dove compaiono gli avvisi
 
 ZeroGEX mostra i trigger dei segnali **in-app**, non via email, SMS o notifica push. Emergono in due punti:
@@ -13,7 +15,7 @@ ZeroGEX mostra i trigger dei segnali **in-app**, non via email, SMS o notifica p
 
 I trigger non arrivano nel Bollettino live - che è una card condivisibile con lo snapshot attuale del gamma dei dealer - e non muovono il Composite Score.
 
-Questo è intenzionale. ZeroGEX è progettato per essere **osservato, non interrotto**. Gli avvisi in stile push causano overtrading; le viste in-app ti permettono di scorrere quando decidi tu.
+Questo è intenzionale. I segnali sono pensati per essere **osservati, non per interromperti**: inviarti ogni trigger come push inviterebbe all'overtrading, e le viste in-app ti permettono di scorrere quando decidi tu.
 
 ## Cosa scatta
 
@@ -21,7 +23,7 @@ Scattano solo gli otto segnali Advanced, ciascuno quando viene superata la sua s
 
 I segnali Basic **non** scattano. Sono letture continue e consultive, e non hanno alcun peso nel Composite Score. Le loro schede vengono bordate e marcate *Triggered* oltre ±25, ma questo evidenzia solo una lettura forte.
 
-Anche i cambiamenti strutturali - il prezzo che attraversa il gamma flip, un wall che si sposta - non sono avvisi. Si leggono sul Gamma Chart e nelle pagine Metriche.
+Anche i cambiamenti strutturali, come il prezzo che attraversa il gamma flip o un muro che si sposta su un altro strike, non fanno scattare nulla; si leggono sul Gamma Terminal e nelle pagine Metriche. I muri call e put sono un'altra cosa: gli [avvisi sui muri](/help/platform/wall-alerts) ti dicono quando il prezzo ne raggiunge uno, lo rompe o ci rimbalza.
 
 ## Come atterra un trigger
 
@@ -65,14 +67,15 @@ Per un riepilogo valutato di un'intera sessione, lo scorecard pubblico **Segnali
 
 ## Avvisi in uscita
 
-I trigger dei segnali vengono mostrati **solo nell'app** - sulle schede dei segnali e nelle Event Timelines. Non vengono inviati via email, SMS, notifica push o webhook.
+I trigger dei segnali vengono mostrati **solo nell'app** - sulle schede dei segnali e nelle Event Timelines. Non vengono inviati via email, SMS, notifica push o webhook. Gli [avvisi sui muri](/help/platform/wall-alerts) sono una funzione a parte che invece arriva via email e su Discord o Slack.
 
 Gli interruttori dei canali in [Account → Notifiche](/account/notifications) riguardano **TradeWorkz™ Trading con bot** (Pro, beta), non i trigger dei segnali: coprono le notifiche di entrata e uscita dei bot che segui. In-app (la campanella nella pagina Trading con bot) e via email vengono consegnate già oggi; il canale webhook salva la tua preferenza ma non consegna ancora nulla, quindi non costruirci sopra. Per automatizzare sui segnali oggi, interroga l'[API](/help/platform/api-access) (Pro) invece di aspettare un push che non arriverà.
 
-La consegna in uscita è in lista, non rilasciata. Se cambierebbe il tuo modo di operare, scrivi a [support@zerogex.io](mailto:support@zerogex.io) indicando canale e segnali che vorresti - i dettagli concreti la fanno salire di priorità.
+La consegna in uscita dei trigger dei segnali è in lista, non rilasciata. Se cambierebbe il tuo modo di operare, scrivi a [support@zerogex.io](mailto:support@zerogex.io) indicando canale e segnali che vorresti - i dettagli concreti la fanno salire di priorità.
 
 ## Vedi anche
 
+- [Avvisi sui muri](/help/platform/wall-alerts)
 - [Come funzionano i segnali end-to-end](/help/platform/signals-overview)
 - [Advanced Signal Dashboard](/help/platform/advanced-signals-dashboard)
 - [Preferenze email](/help/platform/email-preferences)

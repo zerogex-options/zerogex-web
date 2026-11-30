@@ -4,6 +4,8 @@
 
 ---
 
+> This page covers signal triggers, which show only in the app. To hear when price hits, breaks or bounces off a call or put wall, use [wall alerts](/help/platform/wall-alerts): a separate feature, included with every paid plan, that can reach you in the app, by email, or in your Discord or Slack channel.
+
 ## Where alerts show up
 
 ZeroGEX shows signal triggers **in-app**, not by email, SMS, or push notification. They surface in two places:
@@ -13,7 +15,7 @@ ZeroGEX shows signal triggers **in-app**, not by email, SMS, or push notificatio
 
 Triggers don't land in the Live Bulletin - that's a share-ready card of the current dealer-gamma snapshot - and they don't move the Composite Score.
 
-This is intentional. ZeroGEX is built to be **watched, not interrupted**. Push-style alerts cause overtrading; the in-app views let you scan when you choose to.
+This is intentional. Signals are meant to be **watched, not to interrupt you**: pushing every trigger would invite overtrading, and the in-app views let you scan when you choose to.
 
 ## What fires
 
@@ -21,7 +23,7 @@ Only the eight Advanced signals fire, each when its trigger threshold is crossed
 
 Basic signals do **not** fire. They're continuous, advisory reads, and they carry no weight in the Composite Score. Their cards are outlined and marked *Triggered* past ±25, but that only highlights a strong read.
 
-Structural changes - price crossing the gamma flip, a wall moving - aren't alerts either. You read those on the Gamma Chart and the Metrics pages.
+Structural changes, such as price crossing the gamma flip or a wall moving to a new strike, don't fire either; you read those on the Gamma Terminal and the Metrics pages. Price reaching a call or put wall is different: [wall alerts](/help/platform/wall-alerts) can tell you when price hits, breaks or bounces off one.
 
 ## How a trigger lands
 
@@ -65,14 +67,15 @@ For a graded look back at a whole session, the public **Signals - one day** sco
 
 ## Outbound alerts
 
-Signal triggers are shown **in-app only** - on the signal cards and in the Event Timelines. They are not sent by email, SMS, push notification, or webhook.
+Signal triggers are shown **in-app only** - on the signal cards and in the Event Timelines. They are not sent by email, SMS, push notification, or webhook. [Wall alerts](/help/platform/wall-alerts) are a separate feature that does go out by email and to Discord or Slack.
 
 The channel toggles under [Account → Notifications](/account/notifications) belong to **TradeWorkz™ Bot Trading** (Pro, beta), not to signal triggers: they cover entry and exit notifications from bots you follow. In-app (the bell on the Bot Trading page) and email deliver today; the webhook channel stores your preference but doesn't deliver anything yet, so don't build against it. To automate on signals today, poll the [API](/help/platform/api-access) (Pro) rather than wait on a push that won't arrive.
 
-Outbound delivery is on the list, not shipped. If it would change how you trade, email [support@zerogex.io](mailto:support@zerogex.io) with the channel and the signals you'd want - specifics move it up.
+Outbound delivery for signal triggers is on the list, not shipped. If it would change how you trade, email [support@zerogex.io](mailto:support@zerogex.io) with the channel and the signals you'd want - specifics move it up.
 
 ## See also
 
+- [Wall Alerts](/help/platform/wall-alerts)
 - [How Signals Work End-to-End](/help/platform/signals-overview)
 - [Advanced Signal Dashboard](/help/platform/advanced-signals-dashboard)
 - [Email Preferences](/help/platform/email-preferences)

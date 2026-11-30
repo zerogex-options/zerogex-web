@@ -291,6 +291,12 @@ const sections: Section[] = [
     icon: Bell,
     entries: [
       {
+        href: '/help/platform/wall-alerts',
+        title: 'Wall Alerts',
+        blurb:
+          'Set an alert on a call or put wall and hear when price hits it, breaks through it or bounces off it: in the app, by email, or in your own Discord or Slack channel. Included with every paid plan.',
+      },
+      {
         href: '/help/platform/alerts',
         title: 'Signal Alerts',
         blurb:

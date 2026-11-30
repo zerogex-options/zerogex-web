@@ -51,7 +51,7 @@ Cuando una tarjeta muestra un guion en lugar de un número, la nota de debajo ex
 
 Una tarjeta de Pin Strike que dice **Far · no nearby pin** sigue mostrando el strike y su distancia, en un tono atenuado. El pin del modelo queda lejos del precio, así que no hay un pin cercano. Pasa el cursor por la tarjeta para ver a qué distancia está. Consulta [Pin Strike](/help/platform/gamma-terminal#pin-strike).
 
-Los miembros tienen aquí tres cosas más. En escritorio, pasa el cursor por la franja para ver unas flechas que recorren los símbolos; en el móvil, deslízala. Toda la página cambia con ella. La campana de las tarjetas Call Wall y Put Wall crea una [alerta](/help/platform/alerts) para cuando el precio llegue a ese wall. Y la tarjeta Pin Strike indica cuánto tiempo lleva vigente el pin actual, como en "Held since 09:41".
+Los miembros tienen aquí tres cosas más. En escritorio, pasa el cursor por la franja para ver unas flechas que recorren los símbolos; en el móvil, deslízala. Toda la página cambia con ella. La campana de las tarjetas Call Wall y Put Wall crea una [alerta](/help/platform/wall-alerts) para cuando el precio llegue a ese wall. Y la tarjeta Pin Strike indica cuánto tiempo lleva vigente el pin actual, como en "Held since 09:41".
 
 ## Gamma Ladders y el Strike Panel
 

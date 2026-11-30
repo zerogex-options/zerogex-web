@@ -10,7 +10,7 @@ ZeroGEX sends three kinds of email:
 
 1. **Account and billing** - email verification, password resets, your welcome email, trial-ending and renewal reminders, payment problems, and confirmations of cancellations, refunds, and referral credit. These are essential - you can't turn them off while you have an account.
 2. **Product updates and offers** - occasional product news and a few one-time reminders or offers. These are optional.
-3. **Email you sign up for** - the free daily levels email and TradeWorkz™ bot alerts. You only get these if you opt in, and you can stop them anytime (see below).
+3. **Email you sign up for** - the free daily levels email, [wall alert](/help/platform/wall-alerts) email, and TradeWorkz™ bot alerts. You only get these if you opt in, and you can stop them anytime (see below).
 
 We do not send daily-digest marketing email. We do not share your email with third parties.
 
@@ -28,6 +28,7 @@ Until you verify, you can't start a trial or subscribe.
 
 - **Product updates and offers** - click the unsubscribe link at the bottom of the email, or your mail app's unsubscribe button. One click stops product updates and offers. A few one-time reminders don't carry the link, but each is sent only once.
 - **The daily levels email** - unsubscribe from the bottom of any one of them.
+- **Wall alerts** - click **Stop wall-alert emails** at the bottom of any alert email, or your mail app's unsubscribe button, to turn email off on all your wall alerts. They keep running in the app. To stop email on one alert only, edit that alert on the [Wall alerts](/account/alerts) page and untick **Email**.
 - **TradeWorkz™ bot alerts** - open **Manage notifications** on the [Account](/account) page to turn email off for any bot (or **Turn off all email** at once), or unfollow the bot.
 
 Account and billing email continue regardless - that's a requirement of running a paid account.
@@ -48,3 +49,4 @@ If something looks off, forward it to [support@zerogex.io](mailto:support@zeroge
 
 - [Account Settings](/help/platform/account)
 - [Signal Alerts](/help/platform/alerts)
+- [Wall Alerts](/help/platform/wall-alerts)
