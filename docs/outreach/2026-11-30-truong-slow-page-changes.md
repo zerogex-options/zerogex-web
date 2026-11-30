@@ -79,7 +79,8 @@ From Đinh Quốc Trường, who signs "Truong" (abcdxyzdkmm@gmail.com), subject
   makes every second of the wait look like a frozen site. See "Worth knowing".
 - **Their screenshots will settle it.** They offered network timings. The
   Timing tab of a single page change shows where the time goes, and a minute on
-  mobile data tells their own network apart from the route to us. The draft
+  a different connection tells their own network apart from the route to us.
+  The draft
   asks for both, plus Cloudflare's one-page summary of their connection.
 
 ## Check our side (run Mon Nov 30; results above)
@@ -195,9 +196,9 @@ Could you send me these?
 
 1. Open zerogex.io/cdn-cgi/trace in the browser where it's slow and paste what the page shows. It's a short summary from Cloudflare, the network our site runs through, of how your browser reaches us. Please also tell me your browser and device, whether you're on home Wi-Fi, an office network or mobile data, and whether a VPN or an antivirus that scans web traffic is running.
 2. In Chrome, press F12 and open the Network tab. Right-click any column header and turn on "Protocol". Then click a page in the left menu, such as the Dashboard, and once it has loaded, take a screenshot of the list. Then click the row whose name contains "_rsc" and take a screenshot of its Timing tab.
-3. If you can, try a few page changes over your phone's mobile data. If they're fast there, the cause is most likely your home network. If they're still slow, it's more likely the route between you and our servers, and that's on me to look into.
+3. If you can, try a few page changes on a different connection, for example your phone's mobile data instead of Wi-Fi. If they're fast there, the cause is most likely your usual connection. If they're still slow, it's more likely the route between you and our servers, and that's on me to look into.
 
-I'll reply the same day your screenshots arrive with what I found and what I'm doing about it.
+I'll reply the same day I hear back with what I found and what I'm doing about it.
 
 Best,
 Michael
@@ -228,8 +229,8 @@ Founder, ZeroGEX
   the problem, and that's worth a look on our side.
 - **Long "Waiting for server response" with check 2 slow.** Ours. Paste both to
   Claude before replying.
-- **Fast on mobile data.** Their home network or provider. Nothing to fix on
-  our side. Say so plainly, and offer to recheck if it changes.
+- **Fast on the other connection.** Their usual network or provider. Nothing
+  to fix on our side. Say so plainly, and offer to recheck if it changes.
 
 ## Worth knowing (can wait)
 
