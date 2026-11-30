@@ -186,6 +186,30 @@ test('every locale fills every template', () => {
   assert.equal(formatWallAlert(payload(), wallAlertCopyFor('es')).facts[0].includes('percentil 88'), true);
 });
 
+test('the regime line describes the hedging and never the wall, in every language', () => {
+  // It used to end "so walls tend to hold" / "so walls give way more easily".
+  // The wall study (content/articles/how-often-do-gamma-walls-break.md) found
+  // the side of the gamma flip did not change how often walls broke, so the
+  // line stops at what modeled dealer hedging does. tests/wallBreakClaims
+  // bans the English phrasing; this catches it in the other four languages.
+  const WALL: Record<string, RegExp> = {
+    en: /\bwalls?\b/i,
+    de: /w[aä]nd/i,
+    es: /\bmuros?\b/i,
+    fr: /\bmurs?\b/i,
+    it: /\bmur[io]\b/i,
+  };
+  for (const locale of WALL_ALERT_COPY_LOCALES) {
+    const pattern = WALL[locale];
+    assert.ok(pattern, `no wall word listed for ${locale}`);
+    const { regime } = wallAlertCopyFor(locale);
+    for (const line of [regime.positive, regime.negative]) {
+      assert.match(line, /gamma/i, `${locale}: "${line}"`);
+      assert.doesNotMatch(line, pattern, `${locale}: the regime line talks about the wall: "${line}"`);
+    }
+  }
+});
+
 // ── SMS ─────────────────────────────────────────────────────────────────────
 
 test('SMS is one GSM-7 segment, whatever the alert', () => {

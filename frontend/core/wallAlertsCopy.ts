@@ -44,10 +44,8 @@ const IT: WallAlertCopy = {
   strengthLine: 'Muro {tier_lc} · {pctile} rispetto agli ultimi 30 giorni a quest’ora',
   strengthUnknown: 'Forza del muro non ancora valutata',
   regime: {
-    positive:
-      'I dealer sono long gamma: le loro coperture vanno contro il movimento, quindi i muri tendono a tenere.',
-    negative:
-      'I dealer sono short gamma: le loro coperture assecondano il movimento, quindi i muri cedono più facilmente.',
+    positive: 'Secondo il modello, i dealer sono long gamma: le loro coperture vanno contro il movimento.',
+    negative: 'Secondo il modello, i dealer sono short gamma: le loro coperture assecondano il movimento.',
   },
   odds: 'Storico: i muri {side} di {symbol} si sono rotti entro {horizon} min da un test nel {pct} dei casi.',
   ordinal: (n) => `${n}°`,
@@ -88,10 +86,8 @@ const DE: WallAlertCopy = {
   strengthLine: '{tier}e Wand · {pctile} der letzten 30 Tage zu dieser Uhrzeit',
   strengthUnknown: 'Wandstärke noch nicht bewertet',
   regime: {
-    positive:
-      'Dealer sind long Gamma: Ihr Hedging wirkt Bewegungen entgegen, daher halten Wände eher.',
-    negative:
-      'Dealer sind short Gamma: Ihr Hedging verstärkt Bewegungen, daher geben Wände leichter nach.',
+    positive: 'Dealer sind laut Modell long Gamma: Ihr Hedging wirkt Bewegungen entgegen.',
+    negative: 'Dealer sind laut Modell short Gamma: Ihr Hedging verstärkt Bewegungen.',
   },
   odds: 'Historie: {symbol}-{side}-Wände brachen in {pct} der Tests innerhalb von {horizon} Min.',
   ordinal: (n) => `${n}.`,
@@ -132,10 +128,8 @@ const ES: WallAlertCopy = {
   strengthLine: 'Muro {tier_lc} · {pctile} frente a los últimos 30 días a esta hora',
   strengthUnknown: 'Fuerza del muro aún sin calificar',
   regime: {
-    positive:
-      'Los dealers están largos en gamma: su cobertura va contra el movimiento, así que los muros suelen aguantar.',
-    negative:
-      'Los dealers están cortos en gamma: su cobertura acompaña el movimiento, así que los muros ceden con más facilidad.',
+    positive: 'Según el modelo, los dealers están largos en gamma: su cobertura va contra el movimiento.',
+    negative: 'Según el modelo, los dealers están cortos en gamma: su cobertura acompaña el movimiento.',
   },
   odds: 'Historial: los muros {side} de {symbol} se rompieron dentro de {horizon} min de una prueba el {pct} de las veces.',
   ordinal: (n) => `${n}.ª`,
@@ -176,10 +170,8 @@ const FR: WallAlertCopy = {
   strengthLine: 'Mur {tier_lc} · {pctile} sur les 30 derniers jours à cette heure',
   strengthUnknown: 'Force du mur pas encore évaluée',
   regime: {
-    positive:
-      'Les dealers sont longs gamma : leurs couvertures freinent les mouvements, les murs tiennent plus souvent.',
-    negative:
-      'Les dealers sont courts gamma : leurs couvertures amplifient les mouvements, les murs cèdent plus facilement.',
+    positive: 'D’après le modèle, les dealers sont longs gamma : leurs couvertures freinent les mouvements.',
+    negative: 'D’après le modèle, les dealers sont courts gamma : leurs couvertures amplifient les mouvements.',
   },
   odds: 'Historique : les murs {side} de {symbol} ont cédé dans les {horizon} min suivant un test dans {pct} des cas.',
   ordinal: (n) => (n === 1 ? '1er' : `${n}e`),

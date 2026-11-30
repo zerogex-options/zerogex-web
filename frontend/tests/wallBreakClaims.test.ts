@@ -27,6 +27,9 @@ const SURFACES: string[] = [
   '../components/GammaExpectationMatrix.tsx',
   '../core/articleFaq.ts',
   '../core/articleRegistry.ts',
+  // The words in every wall alert: email, Discord/Slack, the bell and toasts.
+  '../core/wallAlerts.ts',
+  '../core/wallAlertsCopy.ts',
   '../app/articles/page.tsx',
   '../app/live-bulletin/bulletinHelpers.ts',
   '../app/spx-gamma-levels/gammaLevels.tsx',
@@ -72,6 +75,8 @@ const BANNED: Array<[string, RegExp]> = [
   ['chases "structurally set up to fade" at walls', /structurally set up to fade/i],
   ['long-gamma hedging that "holds the range"', /hedging holds the range/i],
   ['a regime-given "hit rate" for a setup', /\b(setups|trend-following|trend-continuation) (have|has) a (higher|lower) hit rate\b/i],
+  ['walls that "tend to hold" by regime', /\bwalls tend to hold\b/i],
+  ['walls that "give way more easily" by regime', /\bgive way more easily\b/i],
 ];
 
 for (const rel of SURFACES) {
@@ -158,6 +163,8 @@ test('the banned patterns still catch the sentences they were written for', () =
     'The walls behave very differently in the two regimes:',
     'Call Wall / Put Wall - where chases are structurally set up to fade.',
     'and the absorbing reflex of long-gamma hedging holds the range.',
+    'Dealers are long gamma: their hedging leans against moves, so walls tend to hold.',
+    'Dealers are short gamma: their hedging leans with moves, so walls give way more easily.',
   ];
   for (const sentence of ORIGINALS) {
     assert.ok(
