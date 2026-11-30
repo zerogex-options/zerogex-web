@@ -24,8 +24,10 @@
 // spacing reads as a natural sequence; for the rest, this is simply their
 // extended-trial offer.
 //
-// Eligibility (mirrors list-public-cohort.mjs's verified-never-paid bucket, plus
-// the marketing opt-out that every re-engagement send must honor):
+// Eligibility (mirrors list-public-cohort.mjs's verified-never-paid and
+// abandoned-checkout buckets, since it does not check whether they opened
+// checkout, plus the marketing opt-out that every re-engagement send must
+// honor):
 //   - users.tier = 'public'
 //   - users.email_verified_at IS NOT NULL      (proved ownership; won't bounce)
 //   - NOT founding-eligible-not-redeemed *while the founding lock-in window is

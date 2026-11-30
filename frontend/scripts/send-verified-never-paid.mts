@@ -376,7 +376,8 @@ type UserRow = {
 
 // Classification matches list-public-cohort.mjs's classify(): a user is in
 // the verified-never-paid bucket iff they're NOT unverified, NOT
-// founding-eligible-not-redeemed, and NOT churned. Encoded here as SQL so
+// founding-eligible-not-redeemed, NOT churned, and never opened checkout
+// (that last one held out after the query, below). Encoded here as SQL so
 // the whole segmentation runs against SQLite instead of pulling every
 // public user across the boundary.
 //
