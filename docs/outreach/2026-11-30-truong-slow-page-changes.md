@@ -3,11 +3,94 @@
 American English, and each paragraph in the draft is a single line, so it
 pastes straight into a mail client.
 
-> **Status (2026-11-30, late morning ET):** both checks run. They're on an
-> iPhone, and the Dashboard's big downloads were reaching it so slowly that
-> everything else queued behind them. The draft below is final for a phone and
-> says what we found. One change on our side is worth making (see "Worth
-> knowing"); the draft's optional line promises it only if you choose to do it.
+> **Status (2026-11-30, afternoon ET):** he canceled at 6:56 AM ET, before
+> writing to us. The first reply went out Monday. The preload change is built
+> (branch `claude/prewarm-on-screen-symbol`). Deploy it, then send the
+> win-back follow-up below. His access ends **Wed Dec 2, 9:29 AM ET**.
+
+## Win-back (he canceled; access ends Wed Dec 2, 9:29 AM ET)
+
+From the cancellation alert: canceled Mon Nov 30, 6:56 AM ET, from the
+Account page in the middle of the session above, survey reason "Low quality",
+nothing typed. Basic, paying since Nov 2 (27 days). His plan would have
+renewed Dec 2, 9:29 AM ET; it now ends then instead. The email came 22 minutes
+after the cancel.
+
+**Send the follow-up only once the preload change is live.** It says the fix
+is done. If he answers the first reply before then, fold the offer into your
+answer instead.
+
+**The offer is a free month if he turns his plan back on.** `gift-month`
+won't touch a plan that's set to cancel, and a credit on a plan that then
+ends pays nothing (Naif's lost month, `2026-11-19-naif-free-month-expired.md`).
+So the cancel comes off first, and only on his yes: with the cancel off he's
+charged on Jan 2 unless he cancels again, and the email says so.
+
+### Follow-up draft
+
+**Subject:** Re: Laggy platform
+
+Hi Truong,
+
+A quick follow-up. I saw you canceled your subscription, and I understand why.
+
+I found one part of the problem on our side and fixed it. Every time a page fully loaded, the site also downloaded data for symbols you weren't looking at, in the background. On a fast connection nobody notices, but on yours it competed with the page you were actually using. Now it only preloads the symbol you have selected.
+
+It won't make a slow connection fast: the Dashboard and the Gamma Terminal still have a lot of data of their own to load. But far fewer background downloads are competing with them now.
+
+If you'd like to give it another try, I'll switch your subscription back on and give you the next month free. Your December 2 renewal won't be charged, and your next payment would be on January 2. You can cancel any time before then from the Account page and you won't pay anything more. Just reply to this email by December 1 and I'll set it up.
+
+If you can, the Cloudflare screenshot from my last email would still help me with the rest.
+
+Best,
+Michael
+Founder, ZeroGEX
+
+### If he says yes before Dec 2, 9:29 AM ET
+
+In `~/zerogex-web` on the box. Preview each step, then apply it:
+
+```bash
+make set-cancellation EMAIL=quangduy21102003@gmail.com OFF=1 DRY_RUN=1
+```
+
+```bash
+make set-cancellation EMAIL=quangduy21102003@gmail.com OFF=1 YES=1
+```
+
+```bash
+make gift-month EMAIL=quangduy21102003@gmail.com NOTE="slow connection" DRY_RUN=1
+```
+
+```bash
+make gift-month EMAIL=quangduy21102003@gmail.com NOTE="slow connection" YES=1
+```
+
+```bash
+make diagnose-user EMAIL=quangduy21102003@gmail.com
+```
+
+The last one should show `Cancel at period end` as no, the credit under
+Balance, and $0 for the Dec 2 upcoming invoice. Then reply:
+
+Done. Your subscription is back on and your December 2 renewal is free, so your next payment is on January 2. If it's still slow for you, you can cancel any time before then from the Account page.
+
+### If his yes comes after the plan has ended
+
+The cancel and the gift no longer apply. Give him the month as access that
+ends on its own instead (Jan 2, 9:29 AM ET), with no charge. Preview first,
+then add `YES=1`:
+
+```bash
+make reinstate-paid-period EMAIL=quangduy21102003@gmail.com UNTIL=2027-01-02T14:29:00Z
+```
+
+Tell him it runs to January 2 and ends then unless he clicks **Keep my plan**
+on the Account page.
+
+### No, or no reply
+
+Nothing to do. His access ends Dec 2, 9:29 AM ET, with no further charge.
 
 ## Follow-up result (run Mon Nov 30, late morning ET)
 
@@ -222,7 +305,7 @@ What the results mean:
   visits, and the Dashboard, About and Account clicks at 6:55. Paste the output
   to Claude to read.
 
-## Draft
+## Draft (sent Mon Nov 30)
 
 Final for a phone. One line is optional: keep it only if you decide to make the
 change in "Worth knowing".
@@ -272,7 +355,8 @@ Founder, ZeroGEX
 
 ## Worth knowing (can wait)
 
-- **Cut the background preloads. This is the change worth making.** On every
+- **Cut the background preloads. Built Mon Nov 30 on branch
+  `claude/prewarm-on-screen-symbol`: only the symbol on screen.** On every
   full page load, a member's browser downloads option chains and technicals for
   SPY, SPX, QQQ and NDX (`OptionChainPrewarm.tsx`,
   `TechnicalSnapshotPrewarm.tsx`) for pages they may never open, and the
