@@ -3,7 +3,7 @@
 //   node --no-warnings scripts/list-public-cohort.mjs \
 //     [--emails] [--cohort <name>] [--since <date>]
 //
-// Breaks down every user currently on tier='public' into the four sub-
+// Breaks down every user currently on tier='public' into the five sub-
 // cohorts that drive a reactivation campaign:
 //
 //   unverified           — never clicked the verify-email link, so they're
@@ -15,13 +15,18 @@
 //   churned              — subscription_lapsed=1; they tried the product
 //                          and decided no. Only segment where a fresh
 //                          discount via PROMO_END_AT is worth burning.
+//   abandoned-checkout   — verified, opened Stripe Checkout, never got a
+//                          subscription past its first payment. The
+//                          checkout recovery email follows up, not the
+//                          trial note.
 //   verified-never-paid  — the bulk. Verified email, never opened checkout.
 //                          The 7-day trial is the natural ask; no discount.
 //
 // Classification is priority-ordered: unverified wins because nothing else
 // matters until verification is done; founding-eligible beats churned so a
-// founding-eligible churner gets the higher-value pitch; verified-never-paid
-// is the residual.
+// founding-eligible churner gets the higher-value pitch; churned beats
+// abandoned-checkout because everyone who ever subscribed opened checkout to
+// do it; verified-never-paid is the residual.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -47,8 +52,14 @@ const COHORTS = [
       'subscription_lapsed=1. TWO sweeps own this cohort. (1) The ~1-month-after-churn win-back (scripts/send-winback.mts): "what\'s new since you left" + a discount (live PROMO_END_AT promo, else reply-\'discount\'-for-25%-off), latched once via users.winback_email_sent_at. (2) The return-intent reply (scripts/send-return-intent.mts), which fires on BEHAVIOUR instead of a calendar: a churned member with a login_success AFTER their churn gets one no-discount note answering the reason they gave on the way out. Throttled by a 90d COOLDOWN (users.return_intent_email_sent_at), not a latch, so it re-arms for every future return — the warm count below is its addressable pool.',
   },
   {
+    id: 'abandoned-checkout',
+    label: 'Opened checkout, never subscribed',
+    hint:
+      'Verified, opened Stripe Checkout (a billing_checkout_started audit row), never got a subscription past its first payment. The checkout recovery email (scripts/send-checkout-recovery.mts) owns them: one nudge to finish, 24h–7d after they opened it. The ~2h trial nudge skips them. The ~3-week extended-trial reactivation (scripts/send-reactivation.mts) does not check for checkout, so anyone here still cold by then gets it too.',
+  },
+  {
     id: 'verified-never-paid',
-    label: 'Verified, never subscribed',
+    label: 'Verified, never opened checkout',
     hint:
       'The bulk. Two automated founder touches own this cohort: the ~2h trial nudge (scripts/send-verified-never-paid.mts) and, ~3 weeks after signup for anyone still cold, a second-touch reactivation offering an EXTENDED free trial (scripts/send-reactivation.mts, latched via users.reactivation_email_sent_at, honors marketing_unsubscribed_at). No discount either time — the longer trial is the escalation.',
   },
@@ -113,8 +124,8 @@ function usage() {
 
 Prints every tier='public' user broken down by the cohort that drives the
 reactivation pitch. Classification is priority-ordered (unverified beats
-founding-eligible beats churned beats verified-never-paid), so each user
-appears in exactly one cohort.
+founding-eligible beats churned beats abandoned-checkout beats
+verified-never-paid), so each user appears in exactly one cohort.
 
 Modes:
   (default)             Summary table — counts + reactivation hint per
@@ -201,6 +212,16 @@ if (missing.length > 0) {
   console.error('Boot the app once so core/db.ts migrations run, then re-run this script.');
   process.exit(1);
 }
+// Classification reads audit_events too (who opened checkout, below), as does
+// --show-last-login. core/db.ts creates it at boot, like the columns above.
+const hasAudit = !!db
+  .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='audit_events'")
+  .get();
+if (!hasAudit) {
+  console.error(`Auth DB at ${dbPath} has no audit_events table.`);
+  console.error('Boot the app once so core/db.ts migrations run, then re-run this script.');
+  process.exit(1);
+}
 
 const allRows = db
   .prepare(
@@ -235,6 +256,18 @@ function isFoundingLockinOpen(now = Date.now()) {
   return Number.isFinite(deadlineMs) && now < deadlineMs;
 }
 
+// Everyone who has opened Stripe Checkout: app/api/billing/checkout/route.ts
+// writes a billing_checkout_started row each time. One pass over audit_events.
+const openedCheckout = new Set(
+  db
+    .prepare(
+      `SELECT DISTINCT user_id FROM audit_events
+       WHERE type = 'billing_checkout_started' AND user_id IS NOT NULL`,
+    )
+    .all()
+    .map((r) => r.user_id),
+);
+
 function classify(u) {
   if (!u.email_verified_at) return 'unverified';
   // Founding-eligible only meaningful while they haven't redeemed yet —
@@ -258,6 +291,13 @@ function classify(u) {
     return 'founding-eligible';
   }
   if (Number(u.subscription_lapsed) === 1) return 'churned';
+  // Opened checkout but never got a subscription past its first payment.
+  // After churned on purpose: everyone who ever subscribed opened checkout to
+  // do it. A declined first payment is released rather than marked lapsed
+  // (app/api/webhooks/stripe/route.ts), so it lands here too.
+  // send-verified-never-paid.mts skips these signups and the checkout recovery
+  // email follows up instead.
+  if (openedCheckout.has(u.id)) return 'abandoned-checkout';
   return 'verified-never-paid';
 }
 
@@ -276,13 +316,6 @@ function classify(u) {
 // at signup and has not been back since.
 const lastLoginByUser = new Map();
 if (args.showLastLogin) {
-  const hasAudit = !!db
-    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='audit_events'")
-    .get();
-  if (!hasAudit) {
-    console.error('Auth DB has no audit_events table — --show-last-login is unavailable.');
-    process.exit(1);
-  }
   const loginRows = db
     .prepare(
       `SELECT user_id, MAX(created_at) AS last_login_at
