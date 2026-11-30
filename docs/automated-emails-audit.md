@@ -437,6 +437,9 @@ auth/transactional emails, TradeWorkz alerts and wall alerts.
 - **Subject:** `Quick note from Michael at ZeroGEX`
 - Founder note to verified signups who never opened checkout; pitches the 7-day trial,
   no discount. Links `/pricing?trial=1`.
+- Anyone with a `billing_checkout_started` audit row has opened checkout, so they are
+  skipped and left to the abandoned-checkout recovery email. Every run counts them; a dry
+  run names them.
 - Carries a real marketing unsubscribe footer **and** the one-click `List-Unsubscribe` /
   `List-Unsubscribe-Post` headers (RFC 8058), and honors `marketing_unsubscribed_at`.
   Opted-out signups are skipped before `--limit` cuts the batch, so they never use up a

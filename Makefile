@@ -900,16 +900,17 @@ enforce-payment-grace:
 	@cd frontend && bash -lc 'source $$HOME/.nvm/nvm.sh && nvm use 22 >/dev/null && node --experimental-strip-types --no-warnings scripts/enforce-payment-grace.mts $(if $(DRY_RUN),--dry-run,) $(if $(YES),--yes,) $(if $(EMAIL),--email $(EMAIL),) $(if $(SKIP),--skip $(SKIP),) $(if $(LIMIT),--limit $(LIMIT),) $(if $(GRACE_DAYS),--grace-days $(GRACE_DAYS),)'
 
 # Send the founder-voice trial-pitch nudge to every user in the verified-
-# never-paid cohort (public tier, verified email, no subscription, NOT
-# founding-eligible-not-redeemed, NOT churned) whose account is at least
-# LAG_HOURS old (default 2h). Idempotent via
+# never-paid cohort (public tier, verified email, never opened checkout, no
+# subscription, NOT founding-eligible-not-redeemed, NOT churned) whose account
+# is at least LAG_HOURS old (default 2h). Idempotent via
 # users.verified_never_paid_email_sent_at — every account gets this at most
 # once for its lifetime. Pass DRY_RUN=1 to preview eligible users, YES=1 to
 # actually send. Pass PREVIEW_TO=<email> to render the email and send a
 # single sample copy to that address (no DB writes). Pass LAG_HOURS=<n>
 # to override the "wait N hours after signup" gate; LOOKBACK_HOURS=<n> to
-# override the "no older than N hours" upper bound. Skips anyone who
-# unsubscribed from marketing (users.marketing_unsubscribed_at): every run
+# override the "no older than N hours" upper bound. Skips anyone who opened
+# checkout (a billing_checkout_started audit row; left to checkout-recovery)
+# or unsubscribed from marketing (users.marketing_unsubscribed_at): every run
 # counts them, DRY_RUN=1 names them, and they never take a LIMIT slot. Each
 # email carries a signed one-click unsubscribe (footer link + List-Unsubscribe
 # header).

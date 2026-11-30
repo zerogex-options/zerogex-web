@@ -235,7 +235,7 @@ export const CATALOG = {
     trigger: 'systemd timer', triggerDetail: 'zerogex-web-verified-never-paid.timer → make verified-never-paid YES=1',
     when: '2–168 hours after verifying, if checkout was never opened. Swept every 2 hours.',
     cadence: 'Timer: 00/2:30 UTC (every 2h, +0–5m jitter)',
-    cohort: "tier='public' AND email_verified_at IS NOT NULL AND subscription_lapsed != 1 AND stripe_subscription_id IS NULL AND verified_never_paid_email_sent_at IS NULL AND deleted_at IS NULL AND marketing_unsubscribed_at IS NULL AND created_at within [now-168h, now-2h]",
+    cohort: "tier='public' AND email_verified_at IS NOT NULL AND subscription_lapsed != 1 AND stripe_subscription_id IS NULL AND no billing_checkout_started audit row AND verified_never_paid_email_sent_at IS NULL AND deleted_at IS NULL AND marketing_unsubscribed_at IS NULL AND created_at within [now-168h, now-2h]",
     latch: 'verified_never_paid_email_sent_at — permanent one-shot',
     optOut: 'Honors marketing_unsubscribed_at; RFC 8058 List-Unsubscribe + visible footer', foh: false,
     source: 'core/mailer.ts:2557 · scripts/send-verified-never-paid.mts',
