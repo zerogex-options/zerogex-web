@@ -51,7 +51,7 @@ Zeigt eine Karte einen Strich statt einer Zahl, sagt der Hinweis darunter, warum
 
 Steht auf der Pin-Strike-Karte **Far · no nearby pin**, zeigt sie den Strike und seinen Abstand weiterhin an, nur in gedämpfter Schrift. Der Pin des Modells liegt weit vom Kurs entfernt, es gibt also keinen nahen Pin. Fahr mit der Maus über die Karte, um zu sehen, wie weit. Siehe [Pin Strike](/help/platform/gamma-terminal#pin-strike).
 
-Mitglieder bekommen hier drei weitere Funktionen. Am Computer fährst du mit der Maus über die Leiste, um Pfeile einzublenden, mit denen du durch die Symbole blätterst; auf dem Smartphone wischst du darüber. Die ganze Seite zieht mit. Mit der Glocke auf den Karten Call Wall und Put Wall richtest du einen [Alarm](/help/platform/alerts) ein, der meldet, wenn der Kurs diese Wall erreicht. Und die Karte Pin Strike vermerkt, wie lange der aktuelle Pin schon hält, etwa "Held since 09:41".
+Mitglieder bekommen hier drei weitere Funktionen. Am Computer fährst du mit der Maus über die Leiste, um Pfeile einzublenden, mit denen du durch die Symbole blätterst; auf dem Smartphone wischst du darüber. Die ganze Seite zieht mit. Mit der Glocke auf den Karten Call Wall und Put Wall richtest du einen [Alarm](/help/platform/wall-alerts) ein, der meldet, wenn der Kurs diese Wall erreicht. Und die Karte Pin Strike vermerkt, wie lange der aktuelle Pin schon hält, etwa "Held since 09:41".
 
 ## Gamma Ladders und Strike Panel
 

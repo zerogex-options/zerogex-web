@@ -51,7 +51,7 @@ When a card shows a dash instead of a number, the note under it says why:
 
 A Pin Strike card that reads **Far · no nearby pin** still shows the strike and its distance, in muted ink. The model's pin is far from price, so there is no nearby pin; hover the card for how far. See [Pin Strike](/help/platform/gamma-terminal#pin-strike).
 
-Members get three more things here. On a computer, hover the strip for arrows that step through the symbols; on a phone, swipe it. The whole page follows. The bell on the Call Wall and Put Wall cards sets up an [alert](/help/platform/alerts) for when price reaches that wall. And the Pin Strike card notes how long the current pin has held, as in "Held since 09:41".
+Members get three more things here. On a computer, hover the strip for arrows that step through the symbols; on a phone, swipe it. The whole page follows. The bell on the Call Wall and Put Wall cards sets up an [alert](/help/platform/wall-alerts) for when price reaches that wall. And the Pin Strike card notes how long the current pin has held, as in "Held since 09:41".
 
 ## Gamma Ladders and the Strike Panel
 

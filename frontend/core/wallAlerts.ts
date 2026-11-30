@@ -319,9 +319,13 @@ export const EN_WALL_ALERT_COPY: WallAlertCopy = {
   nextWall: { call: 'Next call wall: {wall}', put: 'Next put wall: {wall}' },
   strengthLine: 'Wall strength: {tier} · {pctile} vs. the last 30 days at this time of day',
   strengthUnknown: 'Wall strength not rated yet',
+  // What modeled dealer hedging does, and no more. The wall study
+  // (content/articles/how-often-do-gamma-walls-break.md) found the side of the
+  // flip did not change how often walls broke, so this line must not say walls
+  // hold or give way more in either regime (tests/wallBreakClaims.test.ts).
   regime: {
-    positive: 'Dealers are long gamma: their hedging leans against moves, so walls tend to hold.',
-    negative: 'Dealers are short gamma: their hedging leans with moves, so walls give way more easily.',
+    positive: 'Dealers are modeled long gamma: their hedging leans against moves.',
+    negative: 'Dealers are modeled short gamma: their hedging leans with moves.',
   },
   odds: 'History: {symbol} {side} walls broke within {horizon} min of a test {pct} of the time.',
   ordinal: ordinalSuffix,

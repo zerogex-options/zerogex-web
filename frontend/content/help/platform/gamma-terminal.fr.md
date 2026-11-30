@@ -51,7 +51,7 @@ Quand une carte affiche un tiret au lieu d'un chiffre, la note en dessous en don
 
 Une carte Pin Strike qui affiche **Far · no nearby pin** montre toujours le strike et sa distance, en couleur atténuée. Le pin du modèle est loin du prix : il n'y a donc pas de pin proche. Survole la carte pour voir à quelle distance. Voir [Pin Strike](/help/platform/gamma-terminal#pin-strike).
 
-Les membres disposent ici de trois fonctions supplémentaires. Sur ordinateur, survole le bandeau pour faire apparaître des flèches qui passent d'un symbole à l'autre ; sur téléphone, balaie-le du doigt. Toute la page suit. La cloche des cartes Call Wall et Put Wall crée une [alerte](/help/platform/alerts) qui se déclenche quand le prix atteint ce wall. Enfin, la carte Pin Strike indique depuis combien de temps le pin actuel tient, comme dans "Held since 09:41".
+Les membres disposent ici de trois fonctions supplémentaires. Sur ordinateur, survole le bandeau pour faire apparaître des flèches qui passent d'un symbole à l'autre ; sur téléphone, balaie-le du doigt. Toute la page suit. La cloche des cartes Call Wall et Put Wall crée une [alerte](/help/platform/wall-alerts) qui se déclenche quand le prix atteint ce wall. Enfin, la carte Pin Strike indique depuis combien de temps le pin actuel tient, comme dans "Held since 09:41".
 
 ## Les Gamma Ladders et le Strike Panel
 

@@ -190,6 +190,13 @@ export const HELP_ARTICLES: HelpArticle[] = [
     section: 'Account & Billing',
   },
   {
+    slug: 'wall-alerts',
+    title: 'Wall Alerts',
+    description:
+      'Get an alert when price hits, breaks or bounces off a call or put wall: in the app, by email, or in Discord or Slack.',
+    section: 'Alerts & Notifications',
+  },
+  {
     slug: 'alerts',
     title: 'Signal Alerts',
     description: 'How signal triggers surface inside the platform.',

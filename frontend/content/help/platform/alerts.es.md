@@ -4,6 +4,8 @@
 
 ---
 
+> Esta página trata de los disparadores de señales, que solo aparecen dentro de la app. Para saber cuándo el precio llega a un muro call o put, lo rompe o rebota en él, usa las [alertas de muros](/help/platform/wall-alerts): una función aparte, incluida en todos los planes de pago, que te avisa en la app, por correo electrónico o en tu canal de Discord o Slack.
+
 ## Dónde aparecen las alertas
 
 ZeroGEX muestra los disparadores de señales **dentro de la app**, no por correo electrónico, SMS ni notificación push. Aparecen en dos lugares:
@@ -13,7 +15,7 @@ ZeroGEX muestra los disparadores de señales **dentro de la app**, no por correo
 
 Los disparadores no llegan al Boletín en vivo - que es una tarjeta para compartir con el snapshot actual del gamma de los dealers - y no mueven el Composite Score.
 
-Esto es intencional. ZeroGEX está diseñado para ser **observado, no interrumpido**. Las alertas al estilo push provocan overtrading; las vistas dentro de la app te permiten revisar cuando tú decidas.
+Esto es intencional. Las señales están pensadas para **observarlas, no para interrumpirte**: enviarte cada disparador como push invitaría al overtrading, y las vistas dentro de la app te permiten revisar cuando tú decidas.
 
 ## Qué se activa
 
@@ -21,7 +23,7 @@ Solo se activan las ocho señales Advanced, cada una cuando se cruza su umbral d
 
 Las señales Basic **no** se activan. Son lecturas continuas y orientativas, y no tienen peso en el Composite Score. Sus tarjetas se resaltan y se marcan como *Triggered* a partir de ±25, pero eso solo destaca una lectura fuerte.
 
-Los cambios estructurales - el precio cruzando el gamma flip, una wall que se desplaza - tampoco son alertas. Esos se leen en el Gamma Chart y en las páginas de Métricas.
+Los cambios estructurales, como que el precio cruce el gamma flip o que un muro se desplace a otro strike, tampoco disparan nada; esos se leen en el Gamma Terminal y en las páginas de Métricas. Los muros call y put son otra cosa: las [alertas de muros](/help/platform/wall-alerts) te avisan cuando el precio llega a uno, lo rompe o rebota en él.
 
 ## Cómo se registra un disparador
 
@@ -65,14 +67,15 @@ Para una revisión evaluada de una sesión completa, el scorecard público **Se�
 
 ## Alertas salientes
 
-Los disparadores de señales se muestran **solo dentro de la app** - en las tarjetas de señal y en las Event Timelines. No se envían por correo electrónico, SMS, notificación push ni webhook.
+Los disparadores de señales se muestran **solo dentro de la app** - en las tarjetas de señal y en las Event Timelines. No se envían por correo electrónico, SMS, notificación push ni webhook. Las [alertas de muros](/help/platform/wall-alerts) son una función aparte que sí se envía por correo electrónico y a Discord o Slack.
 
 Los interruptores de canal en [Cuenta → Notificaciones](/account/notifications) pertenecen a **TradeWorkz™ Trading con bots** (Pro, beta), no a los disparadores de señales: cubren las notificaciones de entrada y salida de los bots que sigues. Dentro de la app (la campana en la página de Trading con bots) y por correo electrónico se entregan hoy; el canal de webhook guarda tu preferencia pero todavía no entrega nada, así que no construyas sobre él. Para automatizar con señales hoy, consulta la [API](/help/platform/api-access) (Pro) en lugar de esperar un push que no llegará.
 
-La entrega saliente está en la lista, no entregada. Si cambiaría tu forma de operar, escribe a [support@zerogex.io](mailto:support@zerogex.io) indicando el canal y las señales que querrías - los detalles concretos la suben de prioridad.
+La entrega saliente de los disparadores de señales está en la lista, no entregada. Si cambiaría tu forma de operar, escribe a [support@zerogex.io](mailto:support@zerogex.io) indicando el canal y las señales que querrías - los detalles concretos la suben de prioridad.
 
 ## Ver también
 
+- [Alertas de muros](/help/platform/wall-alerts)
 - [Cómo funcionan las señales de extremo a extremo](/help/platform/signals-overview)
 - [Advanced Signal Dashboard](/help/platform/advanced-signals-dashboard)
 - [Preferencias de correo electrónico](/help/platform/email-preferences)
