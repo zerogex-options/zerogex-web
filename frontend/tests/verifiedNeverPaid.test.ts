@@ -8,11 +8,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // scripts/send-verified-never-paid.mts against a throwaway database on the real
 // schema, and the email it sends. The nudge pitches the free trial to a verified
-// signup who never opened checkout, so it is a sales email: it skips anyone who
-// unsubscribed from marketing (users.marketing_unsubscribed_at) and carries a
-// one-click unsubscribe. The timer sends it with YES=1 every two hours and
-// nobody reviews the batch, so a real send runs here too, through the
-// email-audit Resend stub.
+// signup who never opened checkout, so it skips anyone with a
+// billing_checkout_started audit row: the checkout recovery email follows up
+// with them. It is a sales email: it skips anyone who unsubscribed from
+// marketing (users.marketing_unsubscribed_at) and carries a one-click
+// unsubscribe. The timer sends it with YES=1 every two hours and nobody reviews
+// the batch, so a real send runs here too, through the email-audit Resend stub.
 //
 // The script reads the database through the sqlite3 CLI, so the tests that run
 // it skip where that isn't installed.
@@ -51,8 +52,25 @@ function signup(email: string, signedUpHoursAgo: number, unsubscribedHoursAgo: n
   ).run(`user_${++seq}`, email, at, at, at, unsubscribedHoursAgo == null ? null : hoursAgo(unsubscribedHoursAgo));
 }
 
-// Signed up first, then unsubscribed from a marketing email. Oldest in the
-// window, so a capped batch would reach them before anyone else.
+// The row app/api/billing/checkout/route.ts writes each time a member opens
+// Stripe Checkout.
+function openedCheckout(email: string, openedHoursAgo: number): void {
+  const { id } = db.prepare('SELECT id FROM users WHERE email = ?').get(email) as { id: string };
+  db.prepare(
+    `INSERT INTO audit_events (id, type, user_id, actor_user_id, email, ip, message, created_at)
+     VALUES (?, 'billing_checkout_started', ?, NULL, ?, '127.0.0.1', ?, ?)`,
+  ).run(`audit_${++seq}`, id, email, 'tier=basic cadence=annual blackFriday=chosen session=cs_test', hoursAgo(openedHoursAgo));
+}
+
+// The two skipped signups signed up before anyone eligible, so a capped batch
+// would reach them first.
+//
+// 2026-11-28: verified, opened checkout twice for the Black Friday price
+// within the hour, and was still sent this note two hours after signing up.
+signup('opened-checkout@example.com', 7);
+openedCheckout('opened-checkout@example.com', 6.5);
+openedCheckout('opened-checkout@example.com', 6.25);
+// Signed up, then unsubscribed from a marketing email.
 signup('opted-out@example.com', 6, 4);
 // Verified signups who never opened checkout.
 signup('fresh@example.com', 5);
@@ -99,9 +117,22 @@ test('someone who unsubscribed from marketing is skipped, and named on a dry run
   assert.deepEqual([...listedUnder(stdout, 'Eligible users:').keys()], ['fresh@example.com', 'fresher@example.com']);
 });
 
-test('an opted-out signup never takes a slot in a capped batch', { skip: sqlite3Missing }, () => {
-  // They signed up first, so a cap applied before the opt-out check would hand
-  // them the one slot on every run, and nobody would ever be sent anything.
+test('someone who opened checkout is skipped, and named on a dry run', { skip: sqlite3Missing }, () => {
+  const stdout = dryRun();
+
+  assert.match(stdout, /^Opened checkout: +1 \(/m);
+  assert.equal(
+    listedUnder(stdout, 'Opened checkout:').get('opened-checkout@example.com'),
+    `signed up ${hoursAgo(7)}, last opened checkout ${hoursAgo(6.25)}`,
+  );
+  // Verified, never subscribed, and no checkout row: still selected.
+  assert.deepEqual([...listedUnder(stdout, 'Eligible users:').keys()], ['fresh@example.com', 'fresher@example.com']);
+});
+
+test('a skipped signup never takes a slot in a capped batch', { skip: sqlite3Missing }, () => {
+  // Both skipped signups signed up first, so a cap applied before they are held
+  // out would hand one of them the slot on every run, and nobody would ever be
+  // sent anything.
   const stdout = dryRun(['--limit', '1']);
 
   assert.deepEqual([...listedUnder(stdout, 'This batch:').keys()], ['fresh@example.com']);
@@ -170,7 +201,7 @@ function realSend(capturePath: string) {
 
 // The last tests on purpose: a real send stamps the latch the dry runs above
 // depend on.
-test('a real send mails each eligible signup their own unsubscribe link, and never the opted-out one', { skip: sqlite3Missing }, () => {
+test('a real send mails each eligible signup their own unsubscribe link, and nobody it skipped', { skip: sqlite3Missing }, () => {
   const capturePath = path.join(dir, 'sent.ndjson');
   const result = realSend(capturePath);
   assert.equal(result.status, 0, result.stderr + result.stdout);
@@ -187,10 +218,12 @@ test('a real send mails each eligible signup their own unsubscribe link, and nev
     assert.ok(email.text.includes(link.href), `${to}: the footer carries the same link`);
   }
 
-  const stamped = db
-    .prepare('SELECT verified_never_paid_email_sent_at AS at FROM users WHERE email = ?')
-    .get('opted-out@example.com') as { at: string | null };
-  assert.equal(stamped.at, null, 'skipping a member must not mark them as sent');
+  for (const skipped of ['opened-checkout@example.com', 'opted-out@example.com']) {
+    const stamped = db
+      .prepare('SELECT verified_never_paid_email_sent_at AS at FROM users WHERE email = ?')
+      .get(skipped) as { at: string | null };
+    assert.equal(stamped.at, null, `${skipped}: skipping a member must not mark them as sent`);
+  }
 });
 
 // Plays the live site, which writes to this database whenever a member is

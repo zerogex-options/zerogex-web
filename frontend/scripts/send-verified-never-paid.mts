@@ -13,8 +13,8 @@
 // :30 minute so it doesn't collide with the hourly auth backup at :00, the
 // trial-reminder timer at :15, or the checkout-recovery timer at :45.
 //
-// Eligibility mirrors list-public-cohort.mjs's `verified-never-paid` bucket
-// exactly, so a user only ever falls into this queue if none of the higher-
+// Eligibility mirrors list-public-cohort.mjs's `verified-never-paid` bucket,
+// so a user only ever falls into this queue if none of the higher-
 // priority cohorts already own them (unverified / founding-eligible /
 // churned all get their own targeted messages):
 //   - users.tier = 'public'
@@ -30,6 +30,13 @@
 //   - users.stripe_subscription_id IS NULL (belt-and-suspenders for tier=public)
 //   - users.verified_never_paid_email_sent_at IS NULL (one-shot dedupe)
 //   - users.created_at in [now - LOOKBACK_HOURS, now - LAG_HOURS]
+//   - no billing_checkout_started audit row, ever: one is written by
+//     app/api/billing/checkout/route.ts each time they open Stripe Checkout.
+//     This note is for signups who never opened checkout; anyone who did is
+//     left to the checkout recovery email (send-checkout-recovery.mts). On
+//     2026-11-28 a signup who had opened checkout twice for the Black Friday
+//     price got both, this one first and pitching a different plan. Held out
+//     after the query, like the opt-out below.
 //   - users.marketing_unsubscribed_at IS NULL (a sales pitch, so the marketing
 //     opt-out holds). Checked after the query and before --limit cuts the
 //     batch, so every run counts them, a dry run names them, and they never
@@ -162,10 +169,10 @@ function usage() {
     [--preview-to <email>]
 
 Finds users in the verified-never-paid reactivation cohort (public tier,
-verified email, no subscription, not founding-eligible, not churned) whose
-account is between LAG_HOURS and LOOKBACK_HOURS old, and sends a one-shot
-founder-voice nudge pitching the 7-day free trial. Idempotent via
-users.verified_never_paid_email_sent_at.
+verified email, never opened checkout, no subscription, not founding-eligible,
+not churned) whose account is between LAG_HOURS and LOOKBACK_HOURS old, and
+sends a one-shot founder-voice nudge pitching the 7-day free trial. Idempotent
+via users.verified_never_paid_email_sent_at.
 
 Eligibility mirrors list-public-cohort.mjs's verified-never-paid bucket:
   - users.tier='public'
@@ -177,6 +184,8 @@ Eligibility mirrors list-public-cohort.mjs's verified-never-paid bucket:
   - users.stripe_subscription_id IS NULL
   - users.verified_never_paid_email_sent_at IS NULL
   - users.created_at in [now - LOOKBACK, now - LAG] (defaults ${DEFAULT_LOOKBACK_HOURS}h / ${DEFAULT_LAG_HOURS}h)
+  - no billing_checkout_started audit row (anyone who opened checkout is left
+    to the checkout recovery email)
   - users.marketing_unsubscribed_at IS NULL
 
 Every send carries a signed one-click unsubscribe: a footer link and the
@@ -184,7 +193,8 @@ List-Unsubscribe header.
 
 Options:
       --dry-run              Print eligible users, and who was skipped for
-                             unsubscribing from marketing; no email, no DB writes.
+                             opening checkout or unsubscribing from marketing;
+                             no email, no DB writes.
   -y, --yes                  Send emails and stamp users.
       --lag-hours N          Hours to wait after signup before we'll email
                              (default ${DEFAULT_LAG_HOURS}).
@@ -361,6 +371,7 @@ type UserRow = {
   email: string;
   created_at: string;
   marketing_unsubscribed_at: string | null;
+  last_checkout_started_at: string | null;
 };
 
 // Classification matches list-public-cohort.mjs's classify(): a user is in
@@ -373,14 +384,29 @@ type UserRow = {
 // while it's open, send-founding-final-call owns those users; once the
 // deadline passes it lifts (see the header note) so they flow here instead
 // of being stranded. Empty string when lifted keeps the SQL valid.
+//
+// last_checkout_started_at is the user's newest billing_checkout_started audit
+// row, NULL if they never opened checkout. One grouped pass over audit_events,
+// joined, instead of a lookup per user: that table has no index on user_id or
+// type, so a per-user subquery rescans all of it for every candidate. Harmless
+// on the 2-hourly run, but a minute-long query on a 3,000-signup backlog drain
+// in testing. The join adds only that column, so every other name below is
+// still a users column.
 const foundingOpen = isFoundingLockinOpen();
 const foundingCarveOut = foundingOpen
   ? 'AND NOT (COALESCE(founding_eligible, 0) = 1 AND founding_member_started_at IS NULL)'
   : '';
 const candidates = querySqlite<UserRow>(
   dbPath,
-  `SELECT id, email, created_at, marketing_unsubscribed_at
+  `SELECT users.id, users.email, users.created_at, users.marketing_unsubscribed_at,
+          checkout.last_checkout_started_at
    FROM users
+   LEFT JOIN (
+     SELECT user_id, MAX(created_at) AS last_checkout_started_at
+     FROM audit_events
+     WHERE type = 'billing_checkout_started'
+     GROUP BY user_id
+   ) AS checkout ON checkout.user_id = users.id
    WHERE tier = 'public'
      AND email_verified_at IS NOT NULL
      ${foundingCarveOut}
@@ -394,11 +420,14 @@ const candidates = querySqlite<UserRow>(
 );
 
 // Held out in code rather than in the WHERE clause so the run can say how many
-// it skipped, and who. Done before --limit cuts the batch below: an opted-out
+// it skipped, and who. Done before --limit cuts the batch below: a skipped
 // signup is never stamped, so if it counted toward the cap it would take a
-// slot on every run.
-const unsubscribed = candidates.filter((u) => u.marketing_unsubscribed_at != null);
-const eligible = candidates.filter((u) => u.marketing_unsubscribed_at == null);
+// slot on every run. Someone who both opened checkout and opted out is counted
+// once, under opened checkout.
+const openedCheckout = candidates.filter((u) => u.last_checkout_started_at != null);
+const neverOpenedCheckout = candidates.filter((u) => u.last_checkout_started_at == null);
+const unsubscribed = neverOpenedCheckout.filter((u) => u.marketing_unsubscribed_at != null);
+const eligible = neverOpenedCheckout.filter((u) => u.marketing_unsubscribed_at == null);
 
 console.log(`Auth DB:          ${dbPath}`);
 console.log(`Signup window:    ${lowIso}  →  ${highIso}`);
@@ -409,6 +438,12 @@ console.log(
       : 'LIFTED (deadline passed; founding-eligible-never-redeemed now eligible here)'
   }`,
 );
+console.log(`Opened checkout:  ${openedCheckout.length} (left to the checkout recovery email; skipped)`);
+if (cliArgs.dryRun) {
+  for (const u of openedCheckout) {
+    console.log(`  - ${u.email}: signed up ${u.created_at}, last opened checkout ${u.last_checkout_started_at}`);
+  }
+}
 console.log(`Unsubscribed:     ${unsubscribed.length} (opted out of marketing email; skipped)`);
 if (cliArgs.dryRun) {
   for (const u of unsubscribed) {
