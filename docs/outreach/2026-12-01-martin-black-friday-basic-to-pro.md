@@ -14,8 +14,10 @@ ET):
 > one-time exception and let me upgrade to Pro today by simply paying the
 > additional $50?
 
-> **Status:** checks passed Tue Dec 1 (below). Next: switch him in Stripe to
-> Pro annual `price_1TdDBo4AOiqteMYYXfMVVOdU`, check, then send the draft.
+> **Status:** switched to Pro Tue Dec 1 at 15:03 UTC, but with proration off,
+> so nothing was charged and nothing is pending. Next: send him a one-off $50
+> invoice ("Collect the $50" below), then send the draft (updated for the
+> invoice).
 
 ## His account (`make diagnose-user`, Dec 1)
 
@@ -139,6 +141,52 @@ tier comes from the price (see the header of
 If that invoice isn't paid (declined, or his bank wants to approve it), don't
 send the draft. Come back to me with the output.
 
+## What the switch did (Dec 1)
+
+The re-check after the switch: `Tier` `pro`, `Item 0 price`
+`price_1TdDBo4AOiqteMYYXfMVVOdU — $299.00 / year`, coupon still on, period end
+unchanged, `Upcoming invoice` `$299.00`. All right, except there was **no new
+invoice**: the script lists every invoice on the customer, and the only one is
+the Nov 30 $99.50. With the upcoming invoice at exactly $299.00, the
+difference wasn't put on next year's bill either. So the switch ran with
+proration off: Pro for the rest of the first year, with the difference never
+billed.
+
+## Collect the $50
+
+A one-off invoice for the $50, which he pays from Stripe's email. $50, not the
+$49.90 proration: it's the exact gap between $99.50 and $149.50, and what he
+offered.
+
+1. Stripe Dashboard: his customer
+   (https://dashboard.stripe.com/customers/cus_Vj5Ak71kW5ExZx) → **Create
+   invoice**.
+2. Add one item: "ZeroGEX Pro upgrade, rest of first year", $50.00 USD,
+   quantity 1.
+3. Payment collection: **Request payment**, so Stripe emails him the invoice
+   with a pay link. Not autocharge: his card is the subscription's default
+   but not the customer's (`Customer default PM` `not set`), so an autocharge
+   may find no card to use, and a pay link lets his bank approve the payment
+   if it wants to.
+4. Send it. The total should read $50.00.
+
+Then send the draft. Once he pays, the invoice reads Paid in Stripe, and
+`make diagnose-user` lists `$50.00  status=paid` under "Stripe invoices". No
+`stripe_invoice_paid` audit row is written for it; that row is only for
+invoices on a subscription.
+
+Why this is safe with the webhook: it ignores the invoice except for partner
+commission (he has no partner) and decline bookkeeping. Orphan recovery
+skips manual invoices (`SUBSCRIPTION_BILLING_REASONS`,
+`frontend/core/orphanPayment.ts`), and the first-payment stamp and
+renew-on-new-card steps skip invoices with no subscription. If his card is
+declined on Stripe's page, the site also sends its usual payment-failed
+email with a pay link. Harmless.
+
+**If he takes the money-back refund** (open until Dec 7, 22:26 UTC): the
+Account page refund covers only the invoices on his subscription, so it
+returns the $99.50 and not this $50. Refund the $50 by hand in Stripe too.
+
 ## Draft reply
 
 Reply in the same thread.
@@ -149,7 +197,7 @@ Done: you're on Pro now.
 
 You didn't need an exception, either. Your Black Friday half-off stays with your subscription when you change plans, so you get Pro at the sale price too.
 
-I've charged the difference, just under $50 for the rest of your first year, to the same payment method you used on November 30. Together with that first payment, your first year of Pro comes to $149.50, the same as if you had picked Pro at the start.
+For the difference, Stripe has emailed you a separate invoice for $50. Once it's paid, your first year of Pro comes to $149.50, the same as if you had picked Pro at the start.
 
 Pro is already active on your account. If you have ZeroGEX open, refresh the page.
 
