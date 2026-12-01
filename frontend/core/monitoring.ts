@@ -21,11 +21,11 @@ import {
   MAX_HOURLY,
   etBucketKeys,
   generateDailyKeys,
+  generateDailyKeysAfter,
   generateHourlyKeys,
 } from '@/core/monitoringBuckets';
 import {
   TRAFFIC_DAILY_DAYS,
-  calendarDayKeys,
   compactDailyBuckets,
   higherTrafficTier,
   isTrafficTier,
@@ -1487,12 +1487,10 @@ function buildSubscriberProjection(
   const anchorDay = last?.day ?? null;
   const anchorPaying = last?.paying ?? 0;
 
-  // The horizon starts the day AFTER the anchor: the anchor is a real, observed
-  // point and must not be overwritten by a projected one.
-  const keys = generateDailyKeys(
-    new Date(now.getTime() + SUBSCRIBER_PROJECTION_DAYS * 86_400_000),
-    SUBSCRIBER_PROJECTION_DAYS + 1,
-  );
+  // The horizon is the SUBSCRIBER_PROJECTION_DAYS calendar days after today,
+  // and starts the day AFTER the anchor: the anchor is a real, observed point
+  // and must not be overwritten by a projected one.
+  const keys = generateDailyKeysAfter(now, SUBSCRIBER_PROJECTION_DAYS);
   const days = anchorDay ? keys.filter((d) => d > anchorDay) : keys;
 
   return {
@@ -2058,7 +2056,7 @@ export function getSnapshot(): MonitoringSnapshot {
   const live = readStoreFromDisk();
   const now = new Date();
   const hourlyKeys = generateHourlyKeys(now);
-  const dailyKeys = calendarDayKeys(etBucketKeys(now).day, TRAFFIC_DAILY_DAYS);
+  const dailyKeys = generateDailyKeys(now, TRAFFIC_DAILY_DAYS);
   const mrr = buildMrr();
   const mrrSeries = buildMrrSeries(now, mrr);
   // Built once and shared: the projection reads both, and anchoring it to the

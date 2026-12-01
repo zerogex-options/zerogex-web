@@ -1,9 +1,9 @@
 // Pure helpers behind the traffic charts on Admin → Monitoring → Frontend
 // (Unique Users, Page Accesses, API Calls, Unique Source IPs): which tier a
-// signed-in request counts under, the users-by-tier split of a bucket, the
+// signed-in request counts under, the users-by-tier split of a bucket, and the
 // count-only summary a daily bucket is folded into once it ages out of full
-// detail, and the calendar day axis. No `server-only`, DB, fs or "@/" imports,
-// so the tests load it directly; core/monitoring.ts does the I/O.
+// detail. No `server-only`, DB, fs or "@/" imports, so the tests load it
+// directly; core/monitoring.ts does the I/O.
 
 import { normalizeTier } from './auth.ts';
 
@@ -135,22 +135,4 @@ export function compactDailyBuckets(
     changed = true;
   }
   return changed;
-}
-
-// The `count` calendar days ending on `todayKey` ("YYYY-MM-DD"), oldest first.
-// Walks the calendar instead of stepping back 24 hours at a time from now: a
-// fixed 24-hour step across the March clock change lands two calendar days
-// back during one hour of the night, so a year-long axis built that way loses
-// March 8 for that hour every night.
-export function calendarDayKeys(todayKey: string, count: number): string[] {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(todayKey);
-  if (!m) return [];
-  const year = Number(m[1]);
-  const monthIndex = Number(m[2]) - 1;
-  const day = Number(m[3]);
-  const keys: string[] = [];
-  for (let i = count - 1; i >= 0; i--) {
-    keys.push(new Date(Date.UTC(year, monthIndex, day - i)).toISOString().slice(0, 10));
-  }
-  return keys;
 }

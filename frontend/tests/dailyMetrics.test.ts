@@ -29,6 +29,7 @@ const {
   buildDailySignalsSnapshot,
   getDailyMetricRows,
   importExternalMetrics,
+  pageViewsSafeFrom,
   rebuildDailyMetrics,
 } = await import('../core/dailyMetrics.ts');
 
@@ -349,6 +350,55 @@ test('the page-view retention horizon matches core/pageAnalytics.ts', () => {
     Number(declared[1]),
     'core/dailyMetrics.ts PAGE_VIEW_RETENTION_DAYS has drifted from core/pageAnalytics.ts RETENTION_DAYS',
   );
+});
+
+// New York's UTC offset at midnight on `day`, from the published clock-change
+// dates rather than Intl, so the sweep below does not check the code against
+// itself. Clocks change at 2:00, so a change day's midnight keeps the old offset.
+const DAYLIGHT_TIME: Array<[string, string]> = [
+  ['2025-03-09', '2025-11-02'],
+  ['2026-03-08', '2026-11-01'],
+];
+
+function newYorkMidnight(day: string): number {
+  const daylight = DAYLIGHT_TIME.some(([start, end]) => day > start && day <= end);
+  return Date.parse(`${day}T00:00:00Z`) + (daylight ? 4 : 5) * 3_600_000;
+}
+
+function dayBefore(day: string): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) - DAY_MS).toISOString().slice(0, 10);
+}
+
+test('page views count from the first day the pruner has not reached, at every quarter hour of 2026', () => {
+  for (let ms = Date.parse('2026-01-01T00:00:00Z'); ms < Date.parse('2027-01-01T00:00:00Z'); ms += 15 * 60_000) {
+    const label = new Date(ms).toISOString();
+    // pruneOldEvents deletes every row older than this instant.
+    const cutoff = ms - PAGE_VIEW_RETENTION_DAYS * DAY_MS;
+    const safeFrom = pageViewsSafeFrom(new Date(ms));
+    assert.ok(newYorkMidnight(safeFrom) > cutoff, `${label}: ${safeFrom} is part-pruned`);
+    assert.ok(newYorkMidnight(dayBefore(safeFrom)) <= cutoff, `${label}: ${dayBefore(safeFrom)} is whole but skipped`);
+  }
+});
+
+test('the page-view guard skips the part-pruned day on either side of a clock change', () => {
+  // 23:30 EST on Dec 1, 2026: the cutoff is 00:30 EDT on June 5, so June 5 is
+  // part-pruned, and 179 calendar days back from Dec 1 is June 5.
+  assert.equal(pageViewsSafeFrom(new Date('2026-12-02T04:30:00Z')), '2026-06-06');
+  // 00:30 EDT on May 1, 2026: the cutoff is 00:30 EDT on Nov 2, 2025, and 179
+  // days of 24 hours back from May 1 is 23:30 EST on Nov 2.
+  assert.equal(pageViewsSafeFrom(new Date('2026-05-01T04:30:00Z')), '2025-11-03');
+});
+
+// Last on purpose: it moves the clock and seeds an account from last year.
+test('a rebuild late in the evening writes every day of its window, and a read returns every day of its own', (t) => {
+  // 23:30 EST on Nov 4, 2026. Stepping back 24 hours at a time from here
+  // jumped from March 9 to March 7, so this rebuild never rewrote March 8, and
+  // a 30-day read started a day late, on Oct 7.
+  seedUser('u_last_year', '2025-01-02T16:30:00.000Z'); // so the window is not cut short at the first day of activity
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-05T04:30:00Z') });
+  const result = rebuildDailyMetrics({ windowDays: 365 });
+  assert.deepEqual([result.firstDay, result.lastDay, result.daysWritten], ['2025-11-05', '2026-11-04', 365]);
+  assert.equal(getDailyMetricRows({ days: 30 })[0].day, '2026-10-06');
 });
 
 test.after(() => {

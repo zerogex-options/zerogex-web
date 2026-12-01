@@ -47,6 +47,17 @@ export function generateHourlyKeys(now: Date, count: number = MAX_HOURLY): strin
   return keys;
 }
 
+// `count` consecutive ET calendar days, oldest first, starting `offset` days
+// from now's ET date (negative is earlier). Plain arithmetic on today's date,
+// so no clock change can stretch or shrink the run.
+function etCalendarDays(now: Date, offset: number, count: number): string[] {
+  const [year, month, day] = etBucketKeys(now).day.split('-').map(Number);
+  // Date.UTC carries an out-of-range day into the neighboring month or year.
+  return Array.from({ length: count }, (_, i) =>
+    new Date(Date.UTC(year, month - 1, day + offset + i)).toISOString().slice(0, 10),
+  );
+}
+
 // The `count` consecutive ET calendar days ending on now's ET date, oldest
 // first. Walks the calendar back from today's date instead of stepping back 24
 // hours at a time from now: across the March clock change a 24-hour step moves
@@ -54,11 +65,14 @@ export function generateHourlyKeys(now: Date, count: number = MAX_HOURLY): strin
 // days back and skipped March 8; across the November change it moves 23 hours,
 // lands on the same day twice, and the window came up a day short.
 export function generateDailyKeys(now: Date, count: number = MAX_DAILY): string[] {
-  const [year, month, day] = etBucketKeys(now).day.split('-').map(Number);
-  const keys: string[] = [];
-  for (let i = count - 1; i >= 0; i--) {
-    // Date.UTC carries an out-of-range day back into the previous month/year.
-    keys.push(new Date(Date.UTC(year, month - 1, day - i)).toISOString().slice(0, 10));
-  }
-  return keys;
+  return etCalendarDays(now, 1 - count, count);
+}
+
+// The `count` consecutive ET calendar days after now's ET date, soonest first:
+// tomorrow through `count` days out. The forward twin of generateDailyKeys, for
+// the same reason: counting ahead from now in fixed 24-hour days ran a day long
+// for an hour a night in the run-up to the March clock change, and a day short
+// in the run-up to the November one.
+export function generateDailyKeysAfter(now: Date, count: number): string[] {
+  return etCalendarDays(now, 1, count);
 }

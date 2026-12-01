@@ -17,6 +17,7 @@ import {
   type LagPoint,
   type WeekdayAnalysis,
 } from './dailyMetricsMath.ts';
+import { generateDailyKeys, generateDailyKeysAfter } from './monitoringBucketKeys.ts';
 import type { ExternalMetricRow } from './dailyMetricsCsv.ts';
 import { excludedAccountIds } from './excludedAccountsServer.ts';
 import { isSearchConsoleConfigured } from './searchConsole.ts';
@@ -99,13 +100,6 @@ export const MAX_SERIES_DAYS = 730;
 export const PAGE_VIEW_RETENTION_DAYS = 180;
 
 /**
- * A day is only a fair page-view sample once it sits fully inside the
- * page_view_events retention horizon; one day of headroom keeps the boundary
- * day (which the pruner is actively eating) from being written as a real count.
- */
-const PAGE_VIEW_SAFE_DAYS = PAGE_VIEW_RETENTION_DAYS - 1;
-
-/**
  * Rebuilds are idempotent and cheap-ish, but the admin page polls every 60s and
  * several panels can mount at once; recompute at most this often per process.
  */
@@ -186,17 +180,23 @@ function parsePaidTier(message: string): string | null {
   return tier === 'pro' || tier === 'basic' ? tier : null;
 }
 
-function dayKeysBack(now: Date, count: number): string[] {
-  const seen = new Set<string>();
-  const keys: string[] = [];
-  for (let i = count - 1; i >= 0; i--) {
-    const day = etDayKey(new Date(now.getTime() - i * DAY_MS));
-    if (!seen.has(day)) {
-      seen.add(day);
-      keys.push(day);
-    }
-  }
-  return keys;
+/**
+ * The first ET day page_view_events still holds in full at `now`: the first day
+ * a rebuild may write page-view counts for. The boundary day the pruner is
+ * eating must not be written as a real count.
+ *
+ * The pruner deletes rows older than an instant, PAGE_VIEW_RETENTION_DAYS × 24h
+ * before now (core/pageAnalytics.ts), so the boundary is the ET day that instant
+ * falls on, and the first whole day is the calendar day after it. Counting
+ * PAGE_VIEW_RETENTION_DAYS - 1 calendar days back from today lands on the
+ * boundary itself at 23:xx every winter evening (the cutoff is then in daylight
+ * time, an hour later on the clock, past midnight), and stepping back that many
+ * 24-hour days lands on it one night a year (when the November clock change
+ * falls inside the last step).
+ */
+export function pageViewsSafeFrom(now: Date): string {
+  const pruneCutoff = new Date(now.getTime() - PAGE_VIEW_RETENTION_DAYS * DAY_MS);
+  return generateDailyKeysAfter(pruneCutoff, 1)[0];
 }
 
 // ---------------------------------------------------------------------------
@@ -300,7 +300,7 @@ export function rebuildDailyMetrics(opts: { windowDays?: number } = {}): Rebuild
   const originDay = earliestSourceDay(db, heldOut);
   // An empty database gets an empty table, not a window of zeros that would
   // read as "we existed and nothing happened".
-  const days = originDay === null ? [] : dayKeysBack(now, windowDays).filter((day) => day >= originDay);
+  const days = originDay === null ? [] : generateDailyKeys(now, windowDays).filter((day) => day >= originDay);
   const firstDay = days[0];
   const lastDay = days[days.length - 1];
   const acc = new Map<string, DerivedCounts>();
@@ -431,7 +431,7 @@ export function rebuildDailyMetrics(opts: { windowDays?: number } = {}): Rebuild
     }
   }
 
-  const safeFrom = etDayKey(new Date(now.getTime() - PAGE_VIEW_SAFE_DAYS * DAY_MS));
+  const safeFrom = pageViewsSafeFrom(now);
 
   // ── Upsert ────────────────────────────────────────────────────────────────
   const upsert = db.prepare(
@@ -586,7 +586,7 @@ function toNullableNumber(v: unknown): number | null {
  */
 export function getDailyMetricRows(opts: { days?: number } = {}): DailyMetricRow[] {
   const days = Math.max(1, Math.min(MAX_SERIES_DAYS, opts.days ?? 90));
-  const since = etDayKey(new Date(Date.now() - (days - 1) * DAY_MS));
+  const since = generateDailyKeys(new Date(), days)[0];
   const rows = getDb()
     .prepare(
       `SELECT d.day AS day,

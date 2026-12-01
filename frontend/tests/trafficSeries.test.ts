@@ -3,8 +3,6 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-  TRAFFIC_DAILY_DAYS,
-  calendarDayKeys,
   compactDailyBuckets,
   countUsersByTier,
   higherTrafficTier,
@@ -160,24 +158,6 @@ test('summaries past the history cap are dropped, oldest first', () => {
   assert.equal(compactDailyBuckets(daily, history, 1, 3), true);
   assert.deepEqual(Object.keys(daily), ['2026-01-06']);
   assert.deepEqual(Object.keys(history).sort(), ['2026-01-02', '2026-01-03', '2026-01-05']);
-});
-
-test('the Daily axis is a year of consecutive calendar days ending today', () => {
-  const keys = calendarDayKeys('2026-12-01', TRAFFIC_DAILY_DAYS);
-  assert.equal(keys.length, 365);
-  assert.equal(keys[0], '2025-12-02');
-  assert.equal(keys.at(-1), '2026-12-01');
-  // Consecutive across both 2026 clock changes (Mar 8, Nov 1) and New Year:
-  // stepping 24 hours back from late evening used to skip March 8.
-  for (let i = 1; i < keys.length; i++) {
-    const gap = Date.parse(`${keys[i]}T00:00:00Z`) - Date.parse(`${keys[i - 1]}T00:00:00Z`);
-    assert.equal(gap, 86_400_000, `${keys[i - 1]} → ${keys[i]}`);
-  }
-  assert.ok(keys.includes('2026-03-08'));
-
-  assert.deepEqual(calendarDayKeys('2028-03-01', 2), ['2028-02-29', '2028-03-01']);
-  assert.deepEqual(calendarDayKeys('2026-12-01', 1), ['2026-12-01']);
-  assert.deepEqual(calendarDayKeys('not a day', 5), []);
 });
 
 test('the request proxy passes the viewer tier through to the traffic store', () => {

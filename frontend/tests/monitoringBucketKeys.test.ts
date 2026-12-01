@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_DAILY, etBucketKeys, generateDailyKeys } from '../core/monitoringBucketKeys.ts';
+import {
+  MAX_DAILY,
+  etBucketKeys,
+  generateDailyKeys,
+  generateDailyKeysAfter,
+} from '../core/monitoringBucketKeys.ts';
 
 // The day axis behind Admin → Monitoring's Daily charts and day windows (MRR,
 // subscribers, signup flow, growth rates, conveyor outcomes, backend): exactly
@@ -20,6 +25,11 @@ const FALL_BACK_2026 = Date.parse('2026-11-01T06:00:00Z');
 function newYorkDate2026(ms: number): string {
   const offsetHours = ms >= SPRING_FORWARD_2026 && ms < FALL_BACK_2026 ? -4 : -5;
   return new Date(ms + offsetHours * HOUR_MS).toISOString().slice(0, 10);
+}
+
+// `day` moved `n` calendar days, by UTC arithmetic rather than the code under test.
+function addDays(day: string, n: number): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 }
 
 function assertDayWindow(keys: string[], count: number, lastDay: string, label: string) {
@@ -96,4 +106,48 @@ test('one day, no days, the default window, New Year and a leap day', () => {
     '2027-01-01',
   ]);
   assert.deepEqual(generateDailyKeys(new Date('2028-03-01T17:00:00Z'), 2), ['2028-02-29', '2028-03-01']);
+});
+
+// The days ahead: the horizon of the subscriber projection on Admin → Monitoring.
+
+test('the days after today run from tomorrow through count days out at every quarter hour of 2026', () => {
+  // Counting ahead from now in fixed 24-hour days gave the 7-day projection 8
+  // days at 23:xx EST in the week before March 8, and 6 at 00:xx EDT in the
+  // week before November 1.
+  for (let ms = Date.parse('2026-01-01T00:00:00Z'); ms < Date.parse('2027-01-01T00:00:00Z'); ms += 15 * 60_000) {
+    const label = new Date(ms).toISOString();
+    const today = newYorkDate2026(ms);
+    for (const count of [1, 7, 30]) {
+      assertDayWindow(generateDailyKeysAfter(new Date(ms), count), count, addDays(today, count), `${label} +${count}`);
+    }
+  }
+});
+
+test('the week ahead keeps March 8 late in the evening and November 2 just after midnight', () => {
+  // 23:30 EST on Mar 1 used to run on to Mar 9; 00:30 EDT on Oct 26 stopped at Nov 1.
+  assert.deepEqual(generateDailyKeysAfter(new Date('2026-03-02T04:30:00Z'), 7), [
+    '2026-03-02',
+    '2026-03-03',
+    '2026-03-04',
+    '2026-03-05',
+    '2026-03-06',
+    '2026-03-07',
+    '2026-03-08',
+  ]);
+  assert.deepEqual(generateDailyKeysAfter(new Date('2026-10-26T04:30:00Z'), 7), [
+    '2026-10-27',
+    '2026-10-28',
+    '2026-10-29',
+    '2026-10-30',
+    '2026-10-31',
+    '2026-11-01',
+    '2026-11-02',
+  ]);
+});
+
+test('no days ahead, New Year and a leap day', () => {
+  assert.deepEqual(generateDailyKeysAfter(new Date('2026-12-01T17:00:00Z'), 0), []);
+  // 23:30 EST on Dec 31: UTC is already in 2027, New York is not.
+  assert.deepEqual(generateDailyKeysAfter(new Date('2027-01-01T04:30:00Z'), 2), ['2027-01-01', '2027-01-02']);
+  assert.deepEqual(generateDailyKeysAfter(new Date('2028-02-28T17:00:00Z'), 2), ['2028-02-29', '2028-03-01']);
 });
