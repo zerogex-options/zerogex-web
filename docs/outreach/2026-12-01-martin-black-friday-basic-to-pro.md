@@ -230,6 +230,14 @@ for subscribing to ZeroGEX!", the paid welcome email):
 - **No ask to quote him.** His praise is about the upgrade, not the product,
   and he has had Pro for an hour. If he writes again once he's used it, that
   is the time.
+- **Founder-run, yes, in one sentence; "new", no.** Founder-run explains the
+  fast answer he praised and turns into an invitation for feedback. The paid
+  welcome he's replying to already told him ZeroGEX is early ("your support
+  this early", "still growing quickly") and was signed "Founder". For someone
+  who just paid for a year of trading data, with the refund window open until
+  Dec 7, "new" reads as risk, not charm.
+- **NQ** is the market he picked in the Basic welcome on Nov 30
+  (`basic_welcome_seen ... market=NQ`).
 
 ### Optional reply
 
@@ -239,7 +247,7 @@ Hi Martin,
 
 Thank you, that's very kind of you. I'm glad it went smoothly, and welcome to Pro.
 
-If any questions come up as you explore it, just reply here. I read every message.
+Quick answers are one of the perks of ZeroGEX being founder-run: the person who reads your email is the one who builds the platform. So if there's anything you'd like to see for NQ, or anything that could work better, just reply here.
 
 Best,
 Michael
