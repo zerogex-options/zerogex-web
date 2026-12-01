@@ -3,9 +3,9 @@
 American English, and each paragraph in the drafts is a single line with no
 hard wrapping, so it can be pasted straight into a mail client.
 
-> **Status, Tue Dec 1:** drafted, not sent. Recommendation: a short, friendly
-> reply that promises a look at the next revision and nothing more. Whether
-> MomoEdge goes in can wait for the January refresh, after its 2.0 ships.
+> **Status:** sent Tue Dec 1, the recommended draft (below). It promises a look
+> at the next revision and nothing more. Whether MomoEdge goes in is decided at
+> the January refresh, after its 2.0 ships.
 
 **Inbound.** Tue Dec 1, 9:03 AM, to support@, "Suggestion for your best GEX
 tools guide: MomoEdge", from Tamer Jamal (development@momoedge.ai). A cold
@@ -80,9 +80,7 @@ changelog pages only. The blog and the four comparison pages weren't opened.
   deepest dip -44%. Its timeline: "Switched to aggressive growth" on Nov 4,
   then "-23% in one session, which broke that rule" on Nov 9. (`/10k`)
 
-## Draft (recommended)
-
-Reply in the thread.
+## Reply as sent, Tue Dec 1
 
 Hi Tamer,
 
@@ -93,7 +91,7 @@ We write every entry ourselves from the tool's own public pages, so there's noth
 Michael
 ZeroGEX
 
-## Draft, if you'd rather close it now
+## Not sent: the firm-no alternative
 
 Hi Tamer,
 
@@ -113,6 +111,7 @@ ZeroGEX
 
 ## In January
 
-If MomoEdge goes in, it's a short Bucket 2 paragraph in all five locales,
-written from its pages after 2.0, and it says what Premium is: ORACLE and the
-private Discord. Re-read the pages first; everything above is as of Dec 1.
+The reply promised a look at the next revision, once 2.0 is out. If MomoEdge
+goes in, it's a short Bucket 2 paragraph in all five locales, written from its
+pages after 2.0, and it says what Premium is: ORACLE and the private Discord.
+Re-read the pages first; everything above is as of Dec 1.
