@@ -2,6 +2,8 @@
 
 *What it does, how to try it before your members do, how to turn it on and off, and what to watch.*
 
+> **Result: tried in November 2026 and switched off. It brought in fewer paying members.** It ran for checkouts from 2026-11-07 to 2026-11-18. Every one of those trials has ended: 106 checkouts, 89 trials, **13 paid (12% of checkouts, 15% of trials)**. The card-first trial in the month before (checkouts 2026-10-08 to 2026-11-06): 211 checkouts, 154 trials, **46 paid (22% of checkouts, 30% of trials)**, read on 2026-11-12 with 5 of them still in trial, so if anything an undercount. More people opened checkout each day without a card (about 9 against 7), and fewer paid: about one new paying member a day against about one and a half. The flag was set to `0` after 2026-11-18. The figures come from `make no-card-trials SINCE=2026-10-08` (section 7). The card-first trial makes more money despite its declined payments, so the lever on those declines is screening cards when the trial starts, not dropping the card.
+
 ## 1. What it does
 
 With `BILLING_NO_CARD_TRIAL=1`, the 7-day Basic trial starts **without a card**. Checkout shows no card form.
