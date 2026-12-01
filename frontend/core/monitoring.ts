@@ -24,6 +24,18 @@ import {
   generateHourlyKeys,
 } from '@/core/monitoringBuckets';
 import {
+  TRAFFIC_DAILY_DAYS,
+  calendarDayKeys,
+  compactDailyBuckets,
+  higherTrafficTier,
+  isTrafficTier,
+  normalizeDailyTrafficSummary,
+  summarizeTrafficBucket,
+  trafficTierOf,
+  type DailyTrafficSummary,
+  type TrafficTier,
+} from '@/core/trafficSeries';
+import {
   accumulateSubscriptionFlow,
   parseSyncTierStrict,
   type FlowDeleteEvent,
@@ -92,6 +104,9 @@ export type MonitoringBucket = {
   pageAccesses: number;
   users: string[];
   userCounts: Record<string, number>;
+  // The highest tier each signed-in user was seen at in this bucket. A user in
+  // `users` with no entry was recorded before tiers were saved.
+  userTiers: Record<string, TrafficTier>;
   ipCounts: Record<string, number>;
 };
 
@@ -101,6 +116,11 @@ export type MonitoringSnapshotPoint = {
   pageAccesses: number;
   uniqueUsers: number;
   uniqueIps: number;
+  // uniqueUsers split by tier (countUsersByTier); the four add up to it.
+  usersPro: number;
+  usersBasic: number;
+  usersPublic: number;
+  usersUntracked: number;
 };
 
 export type SignupPoint = {
@@ -377,7 +397,12 @@ export type MonitoringSnapshot = {
 type StoreShape = {
   version: 1;
   hourly: Record<string, MonitoringBucket>;
+  // Full detail for the newest MAX_DAILY days (Top Source IPs and Top Users
+  // read these)...
   daily: Record<string, MonitoringBucket>;
+  // ...and the count-only summary of each older day, so the Daily charts can
+  // reach back TRAFFIC_DAILY_DAYS (see compactDailyBuckets).
+  dailyHistory: Record<string, DailyTrafficSummary>;
   lastFlushAt: string | null;
 };
 
@@ -388,14 +413,14 @@ let flushTimer: NodeJS.Timeout | null = null;
 let pruneTimer: NodeJS.Timeout | null = null;
 let sampleTimer: NodeJS.Timeout | null = null;
 
-const tokenCache = new Map<string, { userId: string | null; expiresAt: number }>();
+const tokenCache = new Map<string, { viewer: MonitoringViewer | null; expiresAt: number }>();
 
 function createEmptyStore(): StoreShape {
-  return { version: 1, hourly: {}, daily: {}, lastFlushAt: null };
+  return { version: 1, hourly: {}, daily: {}, dailyHistory: {}, lastFlushAt: null };
 }
 
 function emptyBucket(): MonitoringBucket {
-  return { apiCalls: 0, pageAccesses: 0, users: [], userCounts: {}, ipCounts: {} };
+  return { apiCalls: 0, pageAccesses: 0, users: [], userCounts: {}, userTiers: {}, ipCounts: {} };
 }
 
 function normalizeBucket(raw: Partial<MonitoringBucket> | undefined): MonitoringBucket {
@@ -411,6 +436,13 @@ function normalizeBucket(raw: Partial<MonitoringBucket> | undefined): Monitoring
     // Migrate legacy buckets (pre-userCounts): seed counts at 1 per known user.
     for (const u of bucket.users) bucket.userCounts[u] = 1;
   }
+  // Buckets written before tiers were saved have none; their users read as
+  // untracked rather than being given a tier after the fact.
+  if (raw.userTiers && typeof raw.userTiers === 'object') {
+    for (const [user, tier] of Object.entries(raw.userTiers)) {
+      if (isTrafficTier(tier)) bucket.userTiers[user] = tier;
+    }
+  }
   return bucket;
 }
 
@@ -423,10 +455,18 @@ function readStoreFromDisk(): StoreShape {
       for (const [k, v] of Object.entries(parsed.hourly)) hourly[k] = normalizeBucket(v);
       const daily: Record<string, MonitoringBucket> = {};
       for (const [k, v] of Object.entries(parsed.daily)) daily[k] = normalizeBucket(v);
+      const dailyHistory: Record<string, DailyTrafficSummary> = {};
+      if (parsed.dailyHistory && typeof parsed.dailyHistory === 'object') {
+        for (const [k, v] of Object.entries(parsed.dailyHistory)) {
+          const summary = normalizeDailyTrafficSummary(v);
+          if (summary) dailyHistory[k] = summary;
+        }
+      }
       return {
         version: 1,
         hourly,
         daily,
+        dailyHistory,
         lastFlushAt: parsed.lastFlushAt ?? null,
       };
     }
@@ -452,6 +492,9 @@ function ensureBucket(map: Record<string, MonitoringBucket>, key: string): Monit
 export function recordRequest(input: {
   isApi: boolean;
   userId: string | null;
+  // The signed-in user's tier at the time of the request (resolveViewerFromCookie).
+  // Without it the user still counts, as untracked on the tier split.
+  tier?: TrafficTier | null;
   ip: string | null;
   at?: Date;
 }) {
@@ -472,6 +515,10 @@ export function recordRequest(input: {
     if (!db.users.includes(input.userId)) db.users.push(input.userId);
     hb.userCounts[input.userId] = (hb.userCounts[input.userId] ?? 0) + 1;
     db.userCounts[input.userId] = (db.userCounts[input.userId] ?? 0) + 1;
+    if (input.tier) {
+      hb.userTiers[input.userId] = higherTrafficTier(hb.userTiers[input.userId], input.tier);
+      db.userTiers[input.userId] = higherTrafficTier(db.userTiers[input.userId], input.tier);
+    }
   }
   if (input.ip) {
     hb.ipCounts[input.ip] = (hb.ipCounts[input.ip] ?? 0) + 1;
@@ -503,11 +550,9 @@ function prune() {
     delete store.hourly[oldest];
     dirty = true;
   }
-  const dailyKeys = Object.keys(store.daily).sort();
-  while (dailyKeys.length > MAX_DAILY) {
-    const oldest = dailyKeys.shift();
-    if (oldest === undefined) break;
-    delete store.daily[oldest];
+  // Days past the newest MAX_DAILY keep their counts (not their per-IP/per-user
+  // detail) for TRAFFIC_DAILY_DAYS, which is how far back the Daily charts go.
+  if (compactDailyBuckets(store.daily, store.dailyHistory, MAX_DAILY, TRAFFIC_DAILY_DAYS)) {
     dirty = true;
   }
 }
@@ -557,16 +602,16 @@ export function initMonitoring() {
 }
 
 function bucketToPoint(key: string, bucket: MonitoringBucket | undefined): MonitoringSnapshotPoint {
-  if (!bucket) {
-    return { bucket: key, apiCalls: 0, pageAccesses: 0, uniqueUsers: 0, uniqueIps: 0 };
-  }
-  return {
-    bucket: key,
-    apiCalls: bucket.apiCalls,
-    pageAccesses: bucket.pageAccesses,
-    uniqueUsers: bucket.users.length,
-    uniqueIps: Object.keys(bucket.ipCounts).length,
-  };
+  return { bucket: key, ...summarizeTrafficBucket(bucket ?? emptyBucket()) };
+}
+
+// A Daily chart point: the day's full bucket while it still has one (the newest
+// MAX_DAILY days), else the summary it was folded into.
+function dailyPoint(key: string, live: StoreShape): MonitoringSnapshotPoint {
+  const full = live.daily[key];
+  if (full) return bucketToPoint(key, full);
+  const summary = live.dailyHistory[key];
+  return summary ? { bucket: key, ...summary } : bucketToPoint(key, undefined);
 }
 
 function aggregateTopIps(buckets: Record<string, MonitoringBucket>, limit: number): Array<{ ip: string; count: number }> {
@@ -2014,7 +2059,7 @@ export function getSnapshot(): MonitoringSnapshot {
   const live = readStoreFromDisk();
   const now = new Date();
   const hourlyKeys = generateHourlyKeys(now);
-  const dailyKeys = generateDailyKeys(now);
+  const dailyKeys = calendarDayKeys(etBucketKeys(now).day, TRAFFIC_DAILY_DAYS);
   const mrr = buildMrr();
   const mrrSeries = buildMrrSeries(now, mrr);
   // Built once and shared: the projection reads both, and anchoring it to the
@@ -2044,7 +2089,8 @@ export function getSnapshot(): MonitoringSnapshot {
     subscriberLedger: buildSubscriberLedgerSnapshot(now, ledger),
     subscriberProjection: buildSubscriberProjection(now, signups, conveyorParts),
     hourly: hourlyKeys.map((key) => bucketToPoint(key, live.hourly[key])),
-    daily: dailyKeys.map((key) => bucketToPoint(key, live.daily[key])),
+    daily: dailyKeys.map((key) => dailyPoint(key, live)),
+    // The newest MAX_DAILY days: folded days keep no per-IP or per-user detail.
     topIps: aggregateTopIps(live.daily, 10),
     topUsers: aggregateTopUsers(live.daily, 10),
     webhookHealth: buildWebhookHealth(),
@@ -2053,28 +2099,41 @@ export function getSnapshot(): MonitoringSnapshot {
   };
 }
 
-export function resolveUserIdFromCookie(cookieValue: string | null | undefined): string | null {
+export type MonitoringViewer = { userId: string; tier: TrafficTier };
+
+// The signed-in user behind a session cookie, with the tier their requests
+// count under on the Unique Users chart. Cached per cookie for
+// TOKEN_CACHE_TTL_MS, so a tier change reaches the chart within a minute.
+export function resolveViewerFromCookie(cookieValue: string | null | undefined): MonitoringViewer | null {
   if (!cookieValue) return null;
   const cached = tokenCache.get(cookieValue);
   const now = Date.now();
-  if (cached && cached.expiresAt > now) return cached.userId;
+  if (cached && cached.expiresAt > now) return cached.viewer;
 
   const tokenHash = createHash('sha256').update(cookieValue).digest('hex');
-  let userId: string | null = null;
+  let viewer: MonitoringViewer | null = null;
   try {
     const row = getDb()
-      .prepare('SELECT user_id, expires_at FROM sessions WHERE token_hash = ? LIMIT 1')
-      .get(tokenHash) as { user_id?: string; expires_at?: string } | undefined;
+      .prepare(
+        `SELECT s.user_id, s.expires_at, u.tier
+           FROM sessions s LEFT JOIN users u ON u.id = s.user_id
+          WHERE s.token_hash = ? LIMIT 1`,
+      )
+      .get(tokenHash) as { user_id?: string; expires_at?: string; tier?: string | null } | undefined;
     if (row?.user_id && row?.expires_at && new Date(row.expires_at).getTime() > now) {
-      userId = row.user_id;
+      viewer = { userId: row.user_id, tier: trafficTierOf(row.tier) };
     }
   } catch {
-    userId = null;
+    viewer = null;
   }
-  tokenCache.set(cookieValue, { userId, expiresAt: now + TOKEN_CACHE_TTL_MS });
+  tokenCache.set(cookieValue, { viewer, expiresAt: now + TOKEN_CACHE_TTL_MS });
   if (tokenCache.size > TOKEN_CACHE_MAX) {
     const oldestKey = tokenCache.keys().next().value;
     if (oldestKey !== undefined) tokenCache.delete(oldestKey);
   }
-  return userId;
+  return viewer;
+}
+
+export function resolveUserIdFromCookie(cookieValue: string | null | undefined): string | null {
+  return resolveViewerFromCookie(cookieValue)?.userId ?? null;
 }

@@ -35,12 +35,18 @@ import {
 import { ledgerKindLabel, type LedgerEventKind, type LedgerRow } from '@/core/subscriberBucket';
 import type { SubscriberProjectionPoint } from '@/core/trialConveyor';
 
+// Mirrors MonitoringSnapshotPoint in core/monitoring.ts. The four users* fields
+// split uniqueUsers by tier and add up to it.
 type SnapshotPoint = {
   bucket: string;
   apiCalls: number;
   pageAccesses: number;
   uniqueUsers: number;
   uniqueIps: number;
+  usersPro: number;
+  usersBasic: number;
+  usersPublic: number;
+  usersUntracked: number;
 };
 
 // Mirrors SignupPoint in core/monitoring.ts. `converting` is the trial→paid step
@@ -323,8 +329,46 @@ const CONVERTING_COLOR = '#bc5090';
 // colored: it leaves the headcount, but it is not churn.
 const PAUSE_COLOR = '#58508d';
 
-const METRICS: Array<{ key: MetricKey; title: string; color: string; description: string }> = [
-  { key: 'uniqueUsers', title: 'Unique Users (Logged In)', color: ROW_COLORS.uniqueUsers, description: 'Distinct authenticated users active during the bucket.' },
+// One segment of a stacked metric. The segments add up to the metric, so the
+// bars and the card's Total / Peak are the same as the unsplit chart's.
+type StackSegment = {
+  key: 'usersPro' | 'usersBasic' | 'usersPublic' | 'usersUntracked';
+  label: string;
+  color: string;
+  // The part the split can't attribute. Shown only where it is non-zero, and
+  // where it is, the other segments' zeros are left out of the tooltip: they
+  // aren't known to be zero.
+  unknown?: boolean;
+  // Hover text on the legend entry.
+  note?: string;
+};
+
+// Unique Users by tier, highest first: the order the legend and tooltip list
+// them, top-down as the bars stack. A one-hue ordinal ramp (darker = higher
+// tier) that clears contrast on both the light and the dark card. "Not tracked"
+// is the users recorded before the site saved tiers; it drops out of a chart
+// once no such bucket is in range.
+const UNIQUE_USER_TIERS: StackSegment[] = [
+  { key: 'usersPro', label: 'Pro', color: '#c2413f' },
+  { key: 'usersBasic', label: 'Basic', color: ROW_COLORS.uniqueUsers },
+  { key: 'usersPublic', label: 'Public', color: '#ff9290' },
+  {
+    key: 'usersUntracked',
+    label: 'Not tracked',
+    color: '#8b95a1',
+    unknown: true,
+    note: "Recorded before the site saved each user's tier",
+  },
+];
+
+const METRICS: Array<{ key: MetricKey; title: string; color: string; description: string; stack?: StackSegment[] }> = [
+  {
+    key: 'uniqueUsers',
+    title: 'Unique Users (Logged In)',
+    color: ROW_COLORS.uniqueUsers,
+    description: 'Distinct authenticated users per bucket, by their highest tier in it (admins count as Pro).',
+    stack: UNIQUE_USER_TIERS,
+  },
   { key: 'pageAccesses', title: 'Page Accesses', color: ROW_COLORS.pageAccesses, description: 'Server-rendered page hits per bucket (excludes Next.js client-side route changes).' },
   { key: 'apiCalls', title: 'API Calls', color: ROW_COLORS.apiCalls, description: 'Total requests to /api/* per bucket.' },
   { key: 'uniqueIps', title: 'Unique Source IPs', color: ROW_COLORS.uniqueIps, description: 'Distinct client IPs observed during the bucket.' },
@@ -597,6 +641,7 @@ function FrontendTab({ loading, error, data, cardBg, borderColor, axisStroke, mu
               data={data.hourly}
               metricKey={metric.key}
               color={metric.color}
+              stack={metric.stack}
               cardBg={cardBg}
               borderColor={borderColor}
               axisStroke={axisStroke}
@@ -608,6 +653,7 @@ function FrontendTab({ loading, error, data, cardBg, borderColor, axisStroke, mu
               data={data.daily}
               metricKey={metric.key}
               color={metric.color}
+              stack={metric.stack}
               cardBg={cardBg}
               borderColor={borderColor}
               axisStroke={axisStroke}
@@ -3366,11 +3412,17 @@ type ChartCardProps = {
   axisStroke: string;
   mutedText: string;
   labelFormatter: (bucket: string) => string;
+  // Draws the metric as these stacked segments instead of one bar.
+  stack?: StackSegment[];
 };
 
-function ChartCard({ title, data, metricKey, color, cardBg, axisStroke, mutedText, labelFormatter }: ChartCardProps) {
+function ChartCard({ title, data, metricKey, color, cardBg, axisStroke, mutedText, labelFormatter, stack }: ChartCardProps) {
   const total = useMemo(() => data.reduce((sum, point) => sum + (point[metricKey] ?? 0), 0), [data, metricKey]);
   const peak = useMemo(() => data.reduce((max, point) => Math.max(max, point[metricKey] ?? 0), 0), [data, metricKey]);
+  const segments = useMemo(
+    () => stack?.filter((s) => !s.unknown || data.some((point) => (point[s.key] ?? 0) > 0)) ?? null,
+    [stack, data],
+  );
   return (
     <div className="rounded-lg p-4" style={{ backgroundColor: cardBg }}>
       <div className="flex items-baseline justify-between mb-2">
@@ -3379,6 +3431,15 @@ function ChartCard({ title, data, metricKey, color, cardBg, axisStroke, mutedTex
           Total: {total.toLocaleString()} · Peak: {peak.toLocaleString()}
         </div>
       </div>
+      {segments && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-2 text-xs" style={{ color: mutedText }}>
+          {segments.map((s) => (
+            <span key={s.key} title={s.note}>
+              <span aria-hidden style={{ color: s.color }}>●</span> {s.label}
+            </span>
+          ))}
+        </div>
+      )}
       <MobileScrollableChart>
         <ResponsiveContainer width="100%" height={240}>
           <BarChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 8 }}>
@@ -3409,18 +3470,43 @@ function ChartCard({ title, data, metricKey, color, cardBg, axisStroke, mutedTex
               content={({ active, label, payload }) => {
                 if (!active || !payload?.length) return null;
                 const value = Number(payload[0]?.value ?? 0);
+                const point = payload[0]?.payload as SnapshotPoint | undefined;
+                const partlyUnknown = !!point && !!segments?.some((u) => u.unknown && (point[u.key] ?? 0) > 0);
                 return (
                   <div
                     className="rounded-lg border px-3 py-2 text-xs"
                     style={{ backgroundColor: 'var(--color-chart-tooltip-bg)', borderColor: 'var(--color-border)', color: 'var(--color-chart-tooltip-text)' }}
                   >
                     <div className="font-semibold">{labelFormatter(String(label))}</div>
-                    <div>{value.toLocaleString()}</div>
+                    {segments && point ? (
+                      <>
+                        {segments.map((s) => {
+                          const segmentValue = point[s.key] ?? 0;
+                          if (segmentValue === 0 && (s.unknown || partlyUnknown)) return null;
+                          return (
+                            <div key={s.key}>
+                              <span aria-hidden style={{ color: s.color }}>●</span> {s.label}: {segmentValue.toLocaleString()}
+                            </div>
+                          );
+                        })}
+                        <div className="mt-1">Total: {(point[metricKey] ?? 0).toLocaleString()}</div>
+                      </>
+                    ) : (
+                      <div>{value.toLocaleString()}</div>
+                    )}
                   </div>
                 );
               }}
             />
-            <Bar dataKey={metricKey} fill={color} isAnimationActive={false} />
+            {segments ? (
+              // Recharts stacks in render order, bottom first, so the list
+              // (highest tier first) goes in reversed: Pro ends up on top.
+              [...segments].reverse().map((s) => (
+                <Bar key={s.key} dataKey={s.key} name={s.label} stackId="segments" fill={s.color} isAnimationActive={false} />
+              ))
+            ) : (
+              <Bar dataKey={metricKey} fill={color} isAnimationActive={false} />
+            )}
           </BarChart>
         </ResponsiveContainer>
       </MobileScrollableChart>
