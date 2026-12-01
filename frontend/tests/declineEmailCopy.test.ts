@@ -62,12 +62,26 @@ test('no usable reason gets both instructions and no guessed cause', () => {
   }
 });
 
-test('a genuine card fault is sent to update the card', () => {
+test('a dead card is told to pay with a different card', () => {
+  // Updating the card in the billing portal changes only the customer default.
+  // The subscription stays pinned to the dead card and Stripe keeps retrying
+  // it, so that instruction collected nothing. Paying the open invoice with
+  // another card does.
   const copy = buildDeclineEmailCopy(input({ category: 'card_problem' }));
   assert.match(copy.reason, /expired|entered incorrectly|no longer active/i);
-  assert.match(copy.remedy, /update your card/i);
-  assert.match(copy.ctaLabel, /update/i);
-  assert.equal(copy.preferInvoice, false);
+  assert.match(copy.remedy, /pay with a different card/i);
+  assert.match(copy.ctaLabel, /different card/i);
+  assert.doesNotMatch(`${copy.remedy} ${copy.ctaLabel}`, /update/i);
+  assert.equal(copy.preferInvoice, true);
+
+  // The same words whether or not the subscription has lapsed: only the
+  // subject (and a retry follow-up a lapsed plan never gets) tells them apart.
+  const lapsed = buildDeclineEmailCopy(
+    input({ category: 'card_problem', lapsed: true, trialConversion: false, nextAttemptLabel: null }),
+  );
+  for (const field of ['reason', 'remedy', 'ctaLabel', 'preferInvoice'] as const) {
+    assert.equal(copy[field], lapsed[field], field);
+  }
 });
 
 test('a Radar block is never put on the member or their bank', () => {
@@ -153,16 +167,23 @@ test('every category produces finished sentences', () => {
   }
 });
 
-test('only a real card fault is told to update the card instead of paying', () => {
-  // The open invoice takes any card and settles the debt in one step, so paying
-  // it is the right button everywhere except where re-saving the card is itself
-  // the fix.
+test('every reason is told to pay the open invoice, never to update the card', () => {
+  // The open invoice takes any card and settles the debt in one step. Updating
+  // the card in the billing portal does neither: the subscription's pinned card
+  // outranks the customer default the portal sets, so the retries keep
+  // charging the card that failed. That holds for a dead card too.
   for (const category of CATEGORIES) {
-    assert.equal(
-      buildDeclineEmailCopy(input({ category })).preferInvoice,
-      category !== 'card_problem',
-      String(category),
-    );
+    for (const retriesExhausted of [false, true]) {
+      const copy = buildDeclineEmailCopy(
+        input({ category, retriesExhausted, nextAttemptLabel: retriesExhausted ? null : 'March 3' }),
+      );
+      assert.equal(copy.preferInvoice, true, String(category));
+      assert.doesNotMatch(
+        [copy.reason, copy.remedy, copy.ctaLabel, copy.followUp ?? ''].join(' '),
+        /update your (card|payment method)/i,
+        String(category),
+      );
+    }
   }
 });
 

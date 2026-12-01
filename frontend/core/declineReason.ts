@@ -365,7 +365,7 @@ export function declineGuidance(category: DeclineCategory, context?: DeclineCont
     case 'issuer_block':
       return "Issuer refused an otherwise-valid card — common for cross-border recurring charges. They must approve it with their bank, or pay the invoice directly with another card. Never repeat a fraud-flavoured reason back to the member; say the bank declined it.";
     case 'card_problem':
-      return 'The card itself is unusable (expired/mistyped/unsupported). They need to update it — the one case where "update your card" is the right ask.';
+      return 'The card itself is unusable (expired/mistyped/unsupported). They need a different card, used to pay the open invoice (the /pay link in their email). Updating the card in the billing portal alone does not collect: the subscription stays pinned to the dead card, and the retries keep charging it.';
     case 'authentication_required':
       return '3DS/SCA was not completed. Paying the hosted invoice link walks them through the step-up.';
     case 'try_again':

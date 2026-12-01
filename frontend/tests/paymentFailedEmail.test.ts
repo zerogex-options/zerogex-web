@@ -26,7 +26,6 @@ const CATEGORIES = [
   'insufficient_funds', 'issuer_block', 'card_problem',
   'authentication_required', 'try_again', 'blocked_by_risk', 'unknown', null,
 ] as const;
-const PAYABLE = CATEGORIES.filter((c) => c !== 'card_problem');
 
 const BUILDERS = [
   ['renewal', buildPaymentFailedEmail],
@@ -83,9 +82,10 @@ test('every link in both dunning emails points at our own site', () => {
 
 test('the pay button is the signed /pay link for that invoice', () => {
   // One click to the payment page, as before the move off Stripe's URL, and no
-  // sign-in on the way: Google and Apple sign-in drop ?next=.
+  // sign-in on the way: Google and Apple sign-in drop ?next=. Every reason, a
+  // dead card included.
   for (const [kind, build] of BUILDERS) {
-    for (const declineCategory of PAYABLE) {
+    for (const declineCategory of CATEGORIES) {
       const { html, text } = build({ declineCategory, payUrl: PAY_URL });
       const label = `${kind} / ${declineCategory}`;
       assert.ok(html.includes(`href="${escapeAttr(PAY_URL)}"`), `${label}: button is not the pay link`);
@@ -205,15 +205,25 @@ test('says the retries have run out only when Stripe says so', () => {
   }
 });
 
-test('a genuine card fault is still sent to update the card', () => {
-  // Paying the invoice would clear this month and leave the dead card on file
-  // for the next renewal, so even with a pay link available the button goes to
-  // the account page.
+test('a dead card is sent to pay the invoice with a different card', () => {
+  // It used to go to the account page to update the card. That collected
+  // nothing: the billing portal changes only the customer default, and the
+  // subscription stays pinned to the dead card that every retry charges.
+  // Paying the open invoice takes any card and clears it at once.
   for (const [kind, build] of BUILDERS) {
     const { html, text } = build({ declineCategory: 'card_problem', payUrl: PAY_URL });
-    assert.match(text, /update your (card|payment method)/i, kind);
-    assert.match(html, />Update your card</, kind);
-    assert.doesNotMatch(html + text, /\/pay\?/, kind);
+    assert.match(text, /pay with a different card/i, kind);
+    assert.match(html, />Pay with a different card</, kind);
+    assert.ok(html.includes(`href="${escapeAttr(PAY_URL)}"`), `${kind}: button is not the pay link`);
+    assert.doesNotMatch(html + text, /update your (card|payment method)/i, kind);
+    assert.ok(!html.includes(`href="${APP_URL}/account"`), `${kind}: still sent to the account page`);
+
+    // Without a signed link the button falls back to the account page, and the
+    // line under it points at the open invoice, which still takes any card.
+    const fallback = build({ declineCategory: 'card_problem', payUrl: null });
+    assert.ok(fallback.html.includes(`href="${APP_URL}/account"`), `${kind}: no account-page fallback`);
+    assert.match(fallback.text, /open invoice is listed in the billing portal/, kind);
+    assert.doesNotMatch(fallback.text, /update (your|the) card/i, kind);
   }
 });
 
@@ -252,8 +262,8 @@ test('the recovery email says what happened and what to do, and still offers a w
   const radar = buildOpenInvoiceRecoveryEmail({ ...base, declineCategory: 'blocked_by_risk' });
   assert.doesNotMatch(radar.text, /bank/i);
 
-  // A dead card still pays the invoice here: there is no subscription left to
-  // put a new card on, and the only link is /pay.
+  // A dead card pays the invoice here too, as in the dunning emails: there is
+  // no subscription left to put a new card on, and the only link is /pay.
   const dead = buildOpenInvoiceRecoveryEmail({ ...base, declineCategory: 'card_problem' });
   assert.match(dead.text, /pay with a different card/i);
   assert.doesNotMatch(dead.text, /update your card/i);

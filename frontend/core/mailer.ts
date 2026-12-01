@@ -1861,10 +1861,11 @@ function failedCardPhrase(
 }
 
 // Where the button goes. Paying the invoice is one click through our signed
-// /pay link. A card fault is the exception: paying would leave the dead card on
-// file for the next renewal, so that button goes to the account page. So does
-// every button when no signed link could be built, with a line saying where to
-// go from there.
+// /pay link, and every decline reason takes it, a dead card included: a card
+// updated in the billing portal never replaces the one pinned on the
+// subscription, so it does not collect (core/declineEmailCopy.ts, THIRD FIX).
+// When no signed link could be built, the button goes to the account page
+// instead, with a line saying where to go from there.
 function declineButton(
   copy: DeclineEmailCopy,
   payUrl: string | null | undefined,

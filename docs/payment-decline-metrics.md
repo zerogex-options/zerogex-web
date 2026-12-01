@@ -183,8 +183,10 @@ are opposite problems with opposite remedies.
     issuer_block             the issuer refused an otherwise-valid card. The
                              member has to approve it with their bank.
     card_problem             the card is unusable (expired / mistyped /
-                             unsupported). The one case where "update your card"
-                             is the right ask.
+                             unsupported). They need a different card, used to
+                             pay the open invoice. Updating the card in the
+                             billing portal does not collect: the subscription
+                             stays pinned to the dead card.
     authentication_required  3DS/SCA was not completed.
     try_again                transient on Stripe or the issuer.
     blocked_by_risk          WE declined it — Stripe Radar scored the payment too

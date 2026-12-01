@@ -242,6 +242,13 @@ test('repeats the bank\'s reason and gives the same instruction as the first ema
   const bank = buildGraceExpiryWarningEmail({ reason: 'renewal', graceUntilIso: DEADLINE, declineCategory: 'issuer_block' });
   assert.match(bank.text, /call your bank/i);
 
+  // A dead card gets the same instruction as the first email: pay with a
+  // different card, not "update your card".
+  const dead = buildGraceExpiryWarningEmail({ reason: 'renewal', graceUntilIso: DEADLINE, declineCategory: 'card_problem' });
+  assert.match(dead.text, /expired, entered incorrectly, or no longer active/);
+  assert.match(dead.text, /pay with a different card/i);
+  assert.doesNotMatch(dead.text, /call your bank|update your card/i);
+
   // Nothing recorded: both instructions, and no guessed reason.
   const neutral = buildGraceExpiryWarningEmail({ reason: 'renewal', graceUntilIso: DEADLINE });
   assert.match(neutral.text, /different card/i);
@@ -282,16 +289,20 @@ test('the button pays the invoice in one click, or falls back to the account pag
     assert.ok(paid.text.includes(payUrl), 'plain text lacks the pay link');
     assert.match(paid.html, />Pay with a different card</);
 
-    // A card fault updates the card instead, even with a pay link to hand.
+    // A dead card pays the invoice too. Updating it in the billing portal
+    // leaves the subscription pinned to the card that failed, so the retries
+    // never collect.
     const dead = buildGraceExpiryWarningEmail({
       reason: 'trial',
       graceUntilIso: DEADLINE,
       declineCategory: 'card_problem',
       payUrl,
     });
-    assert.ok(dead.html.includes(`href="${appUrl}/account"`));
-    assert.match(dead.html, />Update your card</);
-    assert.doesNotMatch(dead.html + dead.text, /\/pay\?/);
+    assert.ok(dead.html.includes(`href="${payUrl.replace(/&/g, '&amp;')}"`), 'dead card: button is not the pay link');
+    assert.ok(dead.text.includes(payUrl), 'dead card: plain text lacks the pay link');
+    assert.match(dead.html, />Pay with a different card</);
+    assert.ok(!dead.html.includes(`href="${appUrl}/account"`), 'dead card: still sent to the account page');
+    assert.doesNotMatch(dead.html + dead.text, /update your card/i);
 
     // No signed link, or somebody else's: the account page, never Stripe.
     for (const bad of [null, 'https://invoice.stripe.com/i/acct_123/live_abc']) {

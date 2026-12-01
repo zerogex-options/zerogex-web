@@ -17,10 +17,27 @@
 // every branch now opens with what happened and gives ONE instruction the
 // member can act on today:
 //
-//   * not enough money, or a dead card -> pay with (or add) a different card
+//   * not enough money, or a dead card -> pay with a different card
 //   * the bank refused it              -> call the bank to approve it, or use
 //                                         a different card
 //   * no usable reason                 -> either of the two
+//
+// THIRD FIX: A DEAD CARD PAYS THE INVOICE TOO. A card fault (expired, mistyped,
+// closed) used to be the one branch sent to the account page to "update your
+// card", on the theory that paying would leave the dead card on file for the
+// next renewal. But updating the card there does not collect. The billing
+// portal saves the new card as the CUSTOMER default, while the subscription
+// keeps its own pin on the card it signed up with (maybeWireDefaultPaymentMethod
+// in app/api/webhooks/stripe/route.ts), and Stripe retries that pin first. In
+// the words of Stripe's Smart Retries docs: "if a subscription has a
+// default_payment_method, but you only update
+// customer.invoice_settings.default_payment_method, Stripe continues to retry
+// on the subscription's default_payment_method." None of the 8 `card_problem`
+// invoices in the 2026-09-17 snapshot was recovered
+// (docs/stripe-acceptance-decisions.md). Paying the open invoice with a
+// different card collects right away, whatever the pin says, and invoice.paid
+// then moves renewals onto the card that paid, if Stripe saved that card to the
+// customer (maybeRenewOnMethodThatPaid, same webhook file).
 //
 // WHAT HAS NOT CHANGED. No branch names a cause we did not observe: an unknown
 // decline gets both instructions and no guessed reason. A Radar block is never
@@ -62,10 +79,12 @@ export type DeclineEmailCopy = {
   ctaLabel: string;
   /**
    * True when the primary action is "pay the open invoice" rather than "update
-   * the card on file". Only a genuine card fault makes re-saving the card the
-   * right remedy; everything else is better served by paying the invoice, which
-   * takes ANY card and settles the debt in one step. True sends the button to
-   * the signed /pay link; false sends it to the account page to update the card.
+   * the card on file". Every branch says true, a dead card included: paying
+   * takes ANY card and settles the debt in one step, while a card updated in
+   * the billing portal becomes only the customer default, which the
+   * subscription's own pinned card outranks (THIRD FIX above). True sends the
+   * button to the signed /pay link; false would send it to the account page to
+   * update the card.
    */
   preferInvoice: boolean;
 };
@@ -150,26 +169,18 @@ export function buildDeclineEmailCopy(input: DeclineEmailInput): DeclineEmailCop
       };
 
     case 'card_problem':
-      if (input.lapsed) {
-        // No subscription is left to put a new card on: the way back is paying
-        // the open invoice, which takes any card.
-        return {
-          subject,
-          reason: "The card couldn't be charged. It looks expired, entered incorrectly, or no longer active.",
-          remedy: 'Please pay with a different card using the button below.',
-          followUp: null,
-          ctaLabel: 'Pay with a different card',
-          preferInvoice: true,
-        };
-      }
+      // Paying the open invoice with a different card is the one step that
+      // collects, lapsed or not. A card updated in the billing portal never
+      // replaces the card pinned on the subscription, which is the card every
+      // retry charges (THIRD FIX above), and a lapsed subscription has no card
+      // left to update. finalFollowUp is already null for a lapsed one.
       return {
         subject,
-        // The one category where the account page really is the answer.
         reason: "The card couldn't be charged. It looks expired, entered incorrectly, or no longer active.",
-        remedy: 'Please update your card using the button below.',
+        remedy: 'Please pay with a different card using the button below.',
         followUp: finalFollowUp,
-        ctaLabel: 'Update your card',
-        preferInvoice: false,
+        ctaLabel: 'Pay with a different card',
+        preferInvoice: true,
       };
 
     case 'issuer_block':

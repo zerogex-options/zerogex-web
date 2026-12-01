@@ -451,7 +451,9 @@ test('the open worklist carries the guidance for what to actually do', () => {
   // An empty account is not the member's problem to solve; an expired card is.
   assert.equal(byInvoice.in_w1.needsMemberAction, false);
   assert.equal(byInvoice.in_w2.needsMemberAction, true);
-  assert.match(byInvoice.in_w2.guidance, /update it/i);
+  // A dead card needs a different card to pay the open invoice. Updating it in
+  // the billing portal leaves the subscription pinned to the card that failed.
+  assert.match(byInvoice.in_w2.guidance, /pay the open invoice/i);
   // Newest first — the worklist is read from the top.
   assert.equal(report.openWorklist[0].invoiceId, 'in_w1');
 });
