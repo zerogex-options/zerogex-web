@@ -14,10 +14,10 @@ ET):
 > one-time exception and let me upgrade to Pro today by simply paying the
 > additional $50?
 
-> **Status:** switched to Pro Tue Dec 1 at 15:03 UTC, but with proration off,
-> so nothing was charged and nothing is pending. Next: send him a one-off $50
-> invoice ("Collect the $50" below), then send the draft (updated for the
-> invoice).
+> **Status:** resolved Tue Dec 1. Switched to Pro at 15:03 UTC (proration
+> off, so no charge at the switch), $50 one-off invoice sent and paid, reply
+> sent. His thanks came in at 10:28 AM; the optional answer is under
+> "Follow-up" at the end. Nothing left to do.
 
 ## His account (`make diagnose-user`, Dec 1)
 
@@ -215,3 +215,31 @@ through the portal, which bills the difference at renewal a year out, after
 the coupon has ended. Whether Stripe still halves it then, and whether it's
 collected at all if they cancel first, is worth one look in Stripe the first
 time it happens. Nothing to do now.
+
+## Follow-up: his thanks (Dec 1, 10:28 AM)
+
+After paying the invoice, he wrote back in the same thread ("Re: Thank you
+for subscribing to ZeroGEX!", the paid welcome email):
+
+> Wow, I'm truly impressed! Thank you so much for your extreme fast response
+> and for making it possible to upgrade to Pro for just $50. I really
+> appreciate how easy and straightforward you made the whole process. And my
+> Pro account was activated immediately, too! A huge thank you from Germany!
+
+- **Nothing in it needs an answer.** It closes the thread.
+- **No ask to quote him.** His praise is about the upgrade, not the product,
+  and he has had Pro for an hour. If he writes again once he's used it, that
+  is the time.
+
+### Optional reply
+
+Same thread. Skip it if you'd rather let the thread end on his thanks.
+
+Hi Martin,
+
+Thank you, that's very kind of you. I'm glad it went smoothly, and welcome to Pro.
+
+If any questions come up as you explore it, just reply here. I read every message.
+
+Best,
+Michael
