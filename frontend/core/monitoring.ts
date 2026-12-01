@@ -978,9 +978,8 @@ function retainedDailyKeys(now: Date, storedDays: string[]): string[] {
   const end = Date.parse(`${todayKey}T00:00:00Z`);
   if (Number.isNaN(start) || Number.isNaN(end) || end < start) return base;
   const span = Math.round((end - start) / 86400_000) + 1;
-  // +2 buffer absorbs DST drift in the fixed-24h walk; trim any keys that land
-  // before the first sample so no empty pre-history day is prepended.
-  return generateDailyKeys(now, span + 2).filter((k) => k >= earliest);
+  // The earliest sample through today, so no empty pre-history day is prepended.
+  return generateDailyKeys(now, span);
 }
 
 // One MRR plot point per ET day, mirroring buildSignupSeries: re-sampling the
