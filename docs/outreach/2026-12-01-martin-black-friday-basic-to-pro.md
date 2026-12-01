@@ -14,8 +14,24 @@ ET):
 > one-time exception and let me upgrade to Pro today by simply paying the
 > additional $50?
 
-> **Status:** draft, unsent. Switch him in Stripe first (steps below), then
-> send.
+> **Status:** checks passed Tue Dec 1 (below). Next: switch him in Stripe to
+> Pro annual `price_1TdDBo4AOiqteMYYXfMVVOdU`, check, then send the draft.
+
+## His account (`make diagnose-user`, Dec 1)
+
+| | |
+|---|---|
+| User id | `user_a0abf966aff6fb72ab4fdd09` |
+| Signed up | Mon Nov 30, 18:44 UTC. Checkout at 22:24 UTC, `blackFriday=chosen`, Basic annual |
+| Paid | $99.50 on Nov 30 at 22:26 UTC (`in_1Uhd1U4AOiqteMYYB6TQIndq`). No tax on top |
+| Now | Basic annual, `price_1TdDBn4AOiqteMYYRiguBydb` ($199/yr), active, not canceling, `ZGX_BLACK_FRIDAY_2026_50_OFF_12M` on |
+| Renews | Nov 30, 2027 at 22:26 UTC (5:26 PM ET, 11:26 PM in Germany). Upcoming invoice $199.00, so the coupon is gone by then |
+| Card | Mastercard ending 5395, the subscription's default |
+| Stripe | `cus_Vj5Ak71kW5ExZx`, `sub_1Uhd1U4AOiqteMYYuYCSnxQx` |
+| Refund used | no |
+
+The two annual price ids start the same (`price_1TdDB...`). Pro ends in
+`XfMVVOdU`, Basic in `RiguBydb`.
 
 ## The read
 
@@ -86,10 +102,14 @@ The renewal date in the draft comes from `Current period end`.
    grep '^STRIPE_PRICE_PRO_ANNUAL=' frontend/.env.local
    ```
 
-2. Stripe Dashboard: open his customer (search the email), open the
-   subscription, then **Actions → Update subscription**.
+   For him: `price_1TdDBo4AOiqteMYYXfMVVOdU`.
+
+2. Stripe Dashboard: open his subscription
+   (https://dashboard.stripe.com/subscriptions/sub_1Uhd1U4AOiqteMYYuYCSnxQx),
+   then **Actions → Update subscription**.
 3. Replace the Basic product with Pro, on the $299/year price whose id matches
-   step 1. Leave the Black Friday coupon on, and don't reset the billing cycle.
+   step 1 (it ends in `XfMVVOdU`). Leave the Black Friday coupon on, and don't
+   reset the billing cycle.
 4. Keep proration on, and pick the option that **invoices it now**, not on the
    next invoice.
 5. Before confirming, read the preview. It should charge **just under $50
@@ -107,8 +127,14 @@ make diagnose-user EMAIL=gruende-zoepfe-90@icloud.com
 - `Tier`: `pro` (give the webhook a few seconds)
 - `Item 0 price`: the id from step 1, `$299.00 / year`
 - `Discounts`: still `ZGX_BLACK_FRIDAY_2026_50_OFF_12M`
+- `Upcoming invoice`: `$299.00`, next year's renewal. More than that means
+  the difference went onto next year's bill instead of being charged today
 - A new invoice at the top of "Stripe invoices", just under $50,
   `status=paid`
+
+`Metadata` will still say `tier=basic`. Leave it: nothing reads it, and the
+tier comes from the price (see the header of
+`frontend/scripts/upgrade-at-current-price.mts`).
 
 If that invoice isn't paid (declined, or his bank wants to approve it), don't
 send the draft. Come back to me with the output.
