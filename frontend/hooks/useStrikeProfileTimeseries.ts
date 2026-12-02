@@ -7,17 +7,29 @@
  * ~24K output rows.  Polling that at 1Hz wastes ~95% of the work — only
  * the live tip bucket actually changes between cycles (analytics writes
  * every ~60s).  Bifurcation gives us a one-time seed for full rewind
- * depth plus a tiny ``window_units=3`` poll for the live tip; together
+ * depth plus a ``window_units=3`` poll for the live tip; together
  * the polling cost drops by ~150× without losing real-time updates.
+ *
+ * The tip poll is cheap for the database, not on the wire. Every bucket
+ * carries the whole strike profile, so three of them come to ~110 KB even
+ * gzipped. Polled every second, that was ~1 Mbit/s for as long as a chart
+ * was open: on 2026-12-02 it was 59% of all the data the site served
+ * (nginx log: 591K requests averaging 114.5 KB), and it matches the steady
+ * ~1 Mbit/s the Romania and Hanoi slow-page reports saw backing up on slow
+ * links far from the server (docs/outreach). The strikes only change when the
+ * analytics engine writes (~60s), so the tip polls every POLL_INTERVAL_MS
+ * (5 s) instead: a new cycle still shows within seconds, at a fifth of the
+ * traffic. Candles and the live price don't come from here
+ * (useMarketHistorical, useMarketQuote), so they still move every second.
  *
  * Lifecycle per cache entry (keyed by ``${symbol}:${timeframe}:${expirations}``):
  *   1. First subscriber arrives → kick off the seed fetch (full
  *      ``SEED_WINDOW_UNITS``) and start a background reload every
  *      ``RELOAD_INTERVAL_MS`` (handles all-day rewind depth as the
  *      session grows).
- *   2. While ≥1 subscriber is attached → 1-second poll fetches
+ *   2. While ≥1 subscriber is attached → the tip poll fetches
  *      ``TIP_WINDOW_UNITS`` buckets, merges them onto the cached array.
- *   3. Last subscriber leaves → 1-second poll stops; background reload
+ *   3. Last subscriber leaves → the tip poll stops; background reload
  *      keeps the cache fresh so re-subscribing later is instant.
  *
  * The cache is module-scoped per (symbol, timeframe, expirations), so
@@ -28,7 +40,7 @@
 
 import { useEffect, useState } from 'react';
 import { describeHttpError } from '@/core/api/httpError';
-import { pollDecision, STALE_POLL_FLOOR_MS } from '@/core/pollGate';
+import { pollDecision, staleAfterMs } from '@/core/pollGate';
 
 export interface StrikeProfileStrike {
   strike?: number | string;
@@ -91,7 +103,7 @@ interface CacheEntry {
   hadSuccessfulSeed: boolean;
   subscribers: Set<() => void>;
   /**
-   * Number of subscribers that want the 1Hz tip poll running.  The timer
+   * Number of subscribers that want the tip poll running.  The timer
    * runs iff this is > 0, so multiple subscribers with mixed pause states
    * resolve correctly: pausing one doesn't stop the poll for the others.
    */
@@ -112,12 +124,16 @@ interface CacheEntry {
 // window's leftmost slots when the scrubber is at its leftmost position.
 const SEED_WINDOW_UNITS = 78;
 // Tip window: just enough to catch a bucket transition between polls.
-// At 1Hz polling and a 1-min bucket boundary, the prior bucket can still
-// be updated for ~1s after it closes (the analytics engine writes the
-// final cycle into it), so we ask for 3 buckets to cover that boundary.
+// At a bucket boundary the prior bucket can still be updated for ~1s after
+// it closes (the analytics engine writes the final cycle into it), so we
+// ask for 3 buckets to cover that boundary. Every caller uses 5-min
+// buckets, so 3 of them span 15 minutes: a 5 s poll covers every
+// transition with room to spare.
 const TIP_WINDOW_UNITS = 3;
 const RELOAD_INTERVAL_MS = 5 * 60_000;
-const POLL_INTERVAL_MS = 1_000;
+// Every 5 s, not every second: the strikes change about once a minute, and
+// each tip poll is ~110 KB. See the header for the measurement.
+const POLL_INTERVAL_MS = 5_000;
 const RETRY_INITIAL_DELAY_MS = 2_000;
 const RETRY_MAX_DELAY_MS = 30_000;
 
@@ -232,7 +248,7 @@ async function performFullReload(symbol: string, timeframe: string, expirations:
     const lastFetchedMs = sorted.length ? bucketTimestampMs(sorted[sorted.length - 1]) : -Infinity;
 
     // Replace-but-keep-newer: preserve any cached buckets strictly newer
-    // than the latest fetched bucket so a just-arrived 1s-poll tip doesn't
+    // than the latest fetched bucket so a just-arrived tip-poll bucket doesn't
     // get dropped by a background reload that ran a beat behind.
     const tail = entry.buckets.filter((b) => bucketTimestampMs(b) > lastFetchedMs);
     entry.buckets = [...sorted, ...tail];
@@ -260,10 +276,12 @@ async function pollTipBucket(symbol: string, timeframe: string, expirations: str
   // seed will produce a complete state including the live tip, so the
   // tip poll would race and possibly clobber the seed's tail.
   if (entry.inflightSeed) return;
-  // One tail poll out at a time: on a slow connection a 1 s tick would
+  // One tail poll out at a time: on a slow connection a tick would
   // otherwise stack a request behind every late one (core/pollGate.ts).
+  // The stuck threshold scales with the interval (15 s at 5 s), so a slow
+  // ~110 KB answer isn't joined by a second copy competing for the line.
   const startedAt = Date.now();
-  if (pollDecision(entry.pollStartedAt, startedAt, STALE_POLL_FLOOR_MS) === 'skip') return;
+  if (pollDecision(entry.pollStartedAt, startedAt, staleAfterMs(POLL_INTERVAL_MS)) === 'skip') return;
   entry.pollStartedAt = startedAt;
   try {
     const fetched = await fetchBuckets(symbol, timeframe, expirations, TIP_WINDOW_UNITS);
@@ -300,7 +318,7 @@ async function pollTipBucket(symbol: string, timeframe: string, expirations: str
       notifyListeners(entry);
     }
   } catch {
-    // Silent failure; the next 1s tick will retry.
+    // Silent failure; the next tick will retry.
   } finally {
     if (entry.pollStartedAt === startedAt) entry.pollStartedAt = null;
   }
@@ -345,7 +363,8 @@ function snapshot(entry: CacheEntry): UseStrikeProfileTimeseriesResult {
 /**
  * Subscribe to the per-(symbol, timeframe, expirations) Strike-Profile
  * timeseries cache.  Triggers a seed fetch on first subscription and a
- * 1Hz tip-poll while ≥1 subscriber is attached AND not paused.
+ * tip poll every POLL_INTERVAL_MS while ≥1 subscriber is attached AND not
+ * paused.
  *
  * ``paused`` mirrors the chart's "Pause" / "Rewind" UX: while true the
  * tip poll is suspended (so the visible buckets don't tick), but the
