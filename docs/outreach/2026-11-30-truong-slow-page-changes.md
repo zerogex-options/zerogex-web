@@ -3,10 +3,243 @@
 American English, and each paragraph in the draft is a single line, so it
 pastes straight into a mail client.
 
-> **Status (2026-11-30, afternoon ET):** he canceled at 6:56 AM ET, before
-> writing to us. The first reply went out Monday. The preload change is built
-> (branch `claude/prewarm-on-screen-symbol`). Deploy it, then send the
-> win-back follow-up below. His access ends **Wed Dec 2, 9:29 AM ET**.
+> **Status (Wed Dec 2, about 1 PM ET):** free month applied (access through
+> Jan 2, 9:29 AM ET, no bill) and the reply sent. Waiting on his 9 PM ping. The
+> open slowdown turned out to be capacity: see the next section. It is its own
+> job now, in zerogex-oa, and no longer part of this thread.
+
+## The open slowdown is capacity (breakdown run Wed Dec 2)
+
+- **Everything slows together.** From 9:30 to 10:30 almost every endpoint's
+  slowest 5% took 2 to 3 s, the simplest included: a price check, 34 ms at the
+  95th before the open, took 2.3 s after. No single endpoint is the cause. The
+  busiest were the price check (110,605 requests in the hour, about 30 a
+  second) and chart history (103,332), the one-second polls of every open
+  chart.
+- **The server is nearly full from the open to at least noon, both days.**
+  CPU averaged 37 to 49% from 6 to 9 AM, then 78 to 79% in the 9 o'clock hour
+  and 88 to 94% from 10 to noon, with peaks of 94 to 98%. It's an 8-core box
+  (the nginx comments that say 2 vCPU are out of date).
+- **The 30- and 40-minute requests are the wall-alerts live stream**, which
+  stays open by design. The real outliers are strike-profile requests taking
+  28 to 57 s after 10 AM.
+- **Read:** the engines and the API share 8 cores, and their CPU caps already
+  add up to more than that (zerogex-oa `docs/runbooks/engine_box_split.md`).
+  When every chart opens at 9:30 they compete, and every request queues. In
+  October the same symptom went away with two more API workers; that only
+  works while cores are free, and they no longer are.
+- **Likely fix, already written up:** the engine-box split in that runbook,
+  done on a Saturday with no customer impact. Check first that the box, not the
+  database, is the limit: RDS was at 97 to 100% CPU in November afternoons
+  (zerogex-oa `docs/latest_cache_parity_2026-11-16.md`), and both boxes would
+  share it.
+
+To confirm, during market hours (a snapshot, changes nothing):
+
+```bash
+echo "== Cores"; nproc
+echo "== The whole box over 5 seconds (us = programs, id = idle, st = taken by the host)"
+vmstat 5 2 | sed -n '2p;4p'
+echo "== What's using the CPU right now (100% = one core)"
+top -b -c -w 200 -n 2 -d 5 -o %CPU | awk '/^top -/{n++} n==2' | sed -n '3p;7,24p' | cut -c1-170
+```
+
+And the database: AWS console, RDS, the instance, Monitoring, CPUUtilization
+for today 9:30 to 11:00 ET (14:30 to 16:00 UTC).
+
+## Result of the 9 AM check (Wed Dec 2, about 12:30 PM ET)
+
+**Our API gets slower for everyone after the open.** Server time per request,
+everyone, by half hour (ET), from `~/incident-2026-12-02-truong-9am`:
+
+| Half hour | Requests | Median | 95% under | Slowest |
+|---|---|---|---|---|
+| 07:00 | 78,294 | 6 ms | 94 ms | 10 s |
+| 08:00 | 173,670 | 6 ms | 137 ms | 17 s |
+| 08:30 | 219,686 | 6 ms | 130 ms | 15 s |
+| 09:00 | 311,657 | 8 ms | 292 ms | 55 s |
+| 09:30 | 338,994 | 32 ms | 2,343 ms | 40 min |
+| 10:00 | 326,258 | 52 ms | 2,774 ms | 32 min |
+
+From 9:30 one request in twenty takes more than 2.3 s, against about 0.1 s
+before 8:30, while traffic is roughly four times the 7 AM level. A page makes
+dozens of requests, so at the open most page loads now wait on at least one
+slow one. That's every member, at the hour that matters most. The 30- and
+40-minute requests are probably long-lived streams; the breakdown below lists
+them. The window ended at 10:30, so how long it lasts isn't known yet.
+
+**Truong this morning.** No member requests from him (section 2 empty, no
+page views): he wasn't signed in. His last signed-in visit was Dec 1, 9:34 PM
+ET (Dec 2, 9:34 AM in Hanoi) from 222.253.53.166, a VNPT address rather than
+Viettel: Dashboard for 5 s, Account for 8 s, then logout.
+
+**The 64 KB stall is a long-distance thing, not our server.** From 8:30 to
+10:00, downloads cut off at exactly 65,536 bytes: his PC's address
+(171.243.48.5) 53, then five other addresses with 1 to 9 each, mostly what look
+like Indian mobile ranges. No US addresses. Viettel shares IPv4 addresses
+between customers, so a few of those 53 could be someone else, but he was on it
+at 9:07.
+
+**From `make diagnose-user`:** the plan ended at 9:30:35 AM ET (tier now
+`public`). On Monday at 6:43 AM ET he first **accepted the in-app save offer**
+(25% off for a year) and then canceled anyway at 6:56: the slowness outweighed
+the discount. That discount went with the old subscription. If he keeps the
+plan after the free month, it renews at the full $39, so don't quote him a
+price without checking.
+
+### The open slowdown: where the time goes (any time)
+
+Reads the copy saved this morning; nothing on the box changes.
+
+```bash
+cd ~/incident-2026-12-02-truong-9am
+kv='{delete f; for(i=1;i<=NF;i++){n=index($i,"="); if(n) f[substr($i,1,n-1)]=substr($i,n+1)}}'
+echo "== A. Where the server's time went after the open (9:30-10:30 ET), by endpoint, with 8:00-9:00 for comparison (requests over 60 s left out; see B)"
+zcat api.txt.gz | awk "$kv"'{t=substr($1,12,5); w=""; if(t>="08:00" && t<"09:00") w="B"; else if(t>="09:30" && t<"10:30") w="A"; if(w!="" && f["duration_ms"]+0 <= 60000) print w, f["path"], f["duration_ms"]}' | sort -k1,1 -k2,2 -k3,3g | awk '{k=$1 SUBSEP $2; c[k]++; v[k,c[k]]=$3; s[k]+=$3; if($1=="A") tot+=$3; paths[$2]=1} END{for(p in paths){ka="A" SUBSEP p; kb="B" SUBSEP p; na=c[ka]+0; nb=c[kb]+0; if(na==0) continue; pa=int(na*0.95); if(pa<na*0.95)pa++; if(pa<1)pa=1; pb=int(nb*0.95); if(pb<nb*0.95)pb++; if(pb<1)pb=1; printf "  %5.1f%% of time  %7d req  median %6.0f ms  95%% %7.0f ms  | before: median %6s  95%% %7s  %s\n", 100*s[ka]/tot, na, v[ka,int((na+1)/2)], v[ka,pa], (nb? sprintf("%.0f",v[kb,int((nb+1)/2)]) : "-"), (nb? sprintf("%.0f",v[kb,pb]) : "-"), p}}' | sort -k1,1gr | head -15
+echo "== B. The 10 longest requests after the open"
+zcat api.txt.gz | awk "$kv"'{t=substr($1,12,8); if(t>="09:30:00") printf "  %9.0f ms  ended %s ET  %-8s %s\n", f["duration_ms"], t, f["caller_kind"], f["path"]}' | sort -gr | head -10
+echo "== C. Server CPU by hour (ET), yesterday and today"
+jq -r '.hourly[] | select(((.bucket_start|startswith("2026-12-01T")) or (.bucket_start|startswith("2026-12-02T"))) and .bucket_start[11:13] >= "06" and .bucket_start[11:13] <= "11") | "  \(.bucket_start[0:10]) \(.bucket_start[11:16]) ET  cpu avg \((.metrics.cpu_pct.avg // 0) | floor)%  max \((.metrics.cpu_pct.max // 0) | floor)%"' ~/monitoring/state.json
+```
+
+- **A** shows whether a few heavy endpoints eat the server after the open or
+  everything slows together. The "before" columns show what each one costs
+  when the box is quiet.
+- **B** shows whether the 30- and 40-minute requests are streams that are
+  meant to stay open, or requests that hung.
+- **C** shows whether the 2 CPUs are saturated at the open.
+
+Paste the output to Claude. The fix would be its own job in zerogex-oa.
+
+## Update Wed Dec 2: his trace, and "worst around 9 AM EST"
+
+His reply came at 11:09 AM ET: the trace screenshot, "I'm on Wi-Fi no VPN
+usage", and "the slowness is worst around 9:00 AM EST. That's when I notice it
+the most." No mention of a free month.
+
+**The trace**, taken 9:07 AM ET (9:07 PM in Hanoi, his worst time), from his
+Windows PC in Brave (Chrome 158 engine), at 171.243.48.5, a Viettel address:
+
+- `colo=SIN`: his requests reach Cloudflare in Singapore, not Hanoi or Ho Chi
+  Minh City. Every request crosses from Vietnam to Singapore first. Data then
+  goes on from Singapore to our US server; code files come from Cloudflare's
+  copy in Singapore.
+- `http=http/2`, `tls=TLSv1.3`, `warp=off`, `gateway=off`: normal, nothing in
+  the way. HTTP/3 is still off, as intended.
+
+**The preload change was live by then.** The site's code, checked Wed 12:08 PM
+ET, preloads only the selected symbol. So 9:07 AM today was his worst hour with
+the fix in place.
+
+**"9 AM EST" is two things at once.** It's 9 PM in Vietnam, the evening peak
+for home internet, and it's the half hour before the US open, our busiest. His
+Monday session (6 to 7 PM in Hanoi) was slow while our server answered in 6 ms,
+which points at the route. The check below settles 9 AM from this morning's
+logs. nginx keeps about eight hours, so run it this afternoon.
+
+### The 9 AM check (this afternoon)
+
+```bash
+D=~/incident-2026-12-02-truong-9am; mkdir -p "$D" && cd "$D"
+U=user_48ae3ac66236bc16a00b3c8b
+sudo journalctl -u zerogex-oa-api --since "2026-12-02 06:00:00" --until "2026-12-02 10:30:00" -o short-iso --no-pager | grep -F ' api_request ' | gzip > api.txt.gz
+sudo zcat -f /var/log/nginx/access.log* | awk 'index($4,"[02/Dec/2026:")==1' | gzip > nginx.txt.gz
+kv='{delete f; for(i=1;i<=NF;i++){n=index($i,"="); if(n) f[substr($i,1,n-1)]=substr($i,n+1)}}'
+pct='{k=$1; c[k]++; v[k,c[k]]=$2} END{for(k in c){n=c[k]; p=int(n*0.95); if(p<n*0.95)p++; if(p<1)p=1; printf "  %s ET  %6d requests  median %5.0f ms  95%% under %6.0f ms  slowest %6.0f ms\n", k, n, v[k,int((n+1)/2)], v[k,p], v[k,n]}}'
+echo "== 1. Our server, everyone, by half hour (ET)"
+zcat api.txt.gz | awk "$kv"'{h=substr($1,12,2); m=substr($1,15,2)+0; print h ":" (m<30?"00":"30"), f["duration_ms"]}' | sort -k1,1 -k2,2g | awk "$pct" | sort
+echo "== 2. Truong this morning, by 10 minutes (ET)"
+zcat api.txt.gz | grep -F "end_user_id=$U " | awk "$kv"'{print substr($1,12,4) "0", f["duration_ms"]}' | sort -k1,1 -k2,2g | awk "$pct" | sort
+IPS=$(zcat api.txt.gz | grep -F "end_user_id=$U " | awk "$kv"'{print f["client_ip"]}' | sort -u | tr '\n' ' ')
+echo "== 3. His addresses: ${IPS:-none in the API log}"
+echo "== 4. Downloads cut off at exactly 65,536 bytes, 8:30-10:00 AM ET, by address"
+zcat nginx.txt.gz | awk '$4>="[02/Dec/2026:08:30" && $4<"[02/Dec/2026:10:00" && $10==65536 {print $1}' | sort | uniq -c | sort -rn | head -8
+echo "== 5. His pages today (ET)"
+sqlite3 -readonly /var/lib/zerogex/auth.db "SELECT time(created_at,'-5 hours'), path, round(duration_ms/1000.0) FROM page_view_events WHERE user_id='$U' AND created_at >= '2026-12-02' ORDER BY created_at;"
+```
+
+What it means:
+
+- **1.** If the 09:00 and 09:30 rows look like the rest (medians in the tens of
+  milliseconds), our server isn't slower before the open, and the reply's
+  server sentence stands. If they're clearly slower (a median of hundreds of
+  ms, or a 95% figure in seconds), that hits every member at the open and
+  matters more than this thread: drop the sentence and paste the output to
+  Claude.
+- **2 and 3.** Our time for his requests this morning, and his addresses.
+  Expect `171.243.48.5`, and probably an IPv6 one for his phone.
+- **4.** The stall from Monday: a big download that stopped at 64 KB because
+  the far end wasn't taking it. If his addresses lead the list and few others
+  appear, the jam is on his route even with the preload fix. If many addresses
+  show it, it's on our side.
+- **5.** What he opened before the plan ended at 9:29.
+
+### The free month
+
+His plan ended at 9:29 AM ET, so the Monday offer (cancel off, then
+`gift-month`) no longer applies. Give the month as access that ends on its own
+and never bills, the same tool as Naif's lost month. In `~/zerogex-web`:
+
+```bash
+make diagnose-user EMAIL=quangduy21102003@gmail.com
+```
+
+```bash
+make reinstate-paid-period EMAIL=quangduy21102003@gmail.com UNTIL=2027-01-02T14:29:00Z
+```
+
+```bash
+make reinstate-paid-period EMAIL=quangduy21102003@gmail.com UNTIL=2027-01-02T14:29:00Z YES=1
+```
+
+- `diagnose-user` should show the subscription canceled, nothing live. If it
+  shows a live plan, stop: something changed it, and the reply's "ended this
+  morning" is wrong.
+- The second command is the preview. Check it ends Jan 2, 9:29 AM ET, and that
+  nothing bills. The third applies it. It sends no email.
+- If he clicks **Keep my plan** later, it renews at the plan's full price on
+  Jan 2. This tool carries no discount over, so check his old price in
+  `diagnose-user` before you promise him anything about price. The draft
+  doesn't mention one.
+- The admin headcount counts him as paying until Jan 2. That's how this tool
+  records a comp.
+
+### Reply draft
+
+**Subject:** Re: Laggy platform
+
+Hi Truong,
+
+Thank you, that's exactly what I needed, and the timing you mentioned is a real clue.
+
+Your screenshot shows that your connection reaches our network in Singapore rather than in Vietnam, and from there it crosses to our servers in the US. Nothing else on it looks unusual: no VPN, and a modern connection type.
+
+9:00 AM Eastern is 9:00 PM in Vietnam, usually the busiest time of day for home internet, and your route to us is a long one. I also found something on our side: our servers get slower for everyone in the first hour after the US market opens at 9:30 AM Eastern, which is 9:30 PM for you, and that adds to what you see. I'm looking into that, and I've already removed the background downloads that were competing with your pages, so the site now sends you less at once.
+
+Your subscription ended this morning. I've added a free month of access so you can keep using ZeroGEX while I work on this. Nothing will be charged, and it simply ends on January 2 unless you choose to keep your plan from the Account page.
+
+If you're up for one more test: tonight around 9 PM, when it's slow, open Command Prompt on your PC (press Windows+R, type cmd and press Enter), run ping -n 20 zerogex.io, and send me a screenshot. It shows whether the delay is on the way to Singapore or after it, which tells me whether a change on our side could help.
+
+Best,
+Michael
+Founder, ZeroGEX
+
+Send it only after the free month is applied. The server sentence changed
+after the 9 AM check: check 1 was not clean, so it now says what we found.
+
+### If he sends the ping
+
+`ping zerogex.io` measures his round trip to Cloudflare in Singapore, nothing
+further.
+
+- **Steady and low (under about 80 ms), no lost packets, while pages crawl.**
+  The slow leg is Singapore to our US server. Cloudflare's paid Argo Smart
+  Routing carries that leg over Cloudflare's own network. It's priced by
+  traffic, and the dashboards move a lot of it, so check the cost against the
+  site's monthly traffic in Cloudflare before turning it on.
+- **High, jumping around, or losing packets.** His route to Singapore is
+  congested at his evening peak. Nothing we can change. Tell him plainly; the
+  free month lets him judge the site at other hours.
 
 ## Win-back (he canceled; access ends Wed Dec 2, 9:29 AM ET)
 
