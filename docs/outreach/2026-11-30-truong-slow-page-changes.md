@@ -3,11 +3,76 @@
 American English, and each paragraph in the draft is a single line, so it
 pastes straight into a mail client.
 
-> **Status (Wed Dec 2, 12 PM ET):** he answered the first reply with the
-> Cloudflare trace and one clue: it's worst around 9 AM ET, which is 9 PM in
-> Hanoi. The preload change is live. His plan ended at 9:29 AM ET today. Next:
-> run the 9 AM check below this afternoon, give him a free month as access that
-> ends on its own, and send the reply.
+> **Status (Wed Dec 2, about 12:30 PM ET):** the 9 AM check found our API
+> slows down for everyone in the first hour after the open, so the reply no
+> longer says our servers were as fast as ever; it says what we found. His
+> route is still the main cause: his Monday evening session was slow while we
+> answered in 6 ms. Next: apply the free month, send the reply, and run the
+> open-slowdown breakdown below (it reads the saved log copy, any time).
+
+## Result of the 9 AM check (Wed Dec 2, about 12:30 PM ET)
+
+**Our API gets slower for everyone after the open.** Server time per request,
+everyone, by half hour (ET), from `~/incident-2026-12-02-truong-9am`:
+
+| Half hour | Requests | Median | 95% under | Slowest |
+|---|---|---|---|---|
+| 07:00 | 78,294 | 6 ms | 94 ms | 10 s |
+| 08:00 | 173,670 | 6 ms | 137 ms | 17 s |
+| 08:30 | 219,686 | 6 ms | 130 ms | 15 s |
+| 09:00 | 311,657 | 8 ms | 292 ms | 55 s |
+| 09:30 | 338,994 | 32 ms | 2,343 ms | 40 min |
+| 10:00 | 326,258 | 52 ms | 2,774 ms | 32 min |
+
+From 9:30 one request in twenty takes more than 2.3 s, against about 0.1 s
+before 8:30, while traffic is roughly four times the 7 AM level. A page makes
+dozens of requests, so at the open most page loads now wait on at least one
+slow one. That's every member, at the hour that matters most. The 30- and
+40-minute requests are probably long-lived streams; the breakdown below lists
+them. The window ended at 10:30, so how long it lasts isn't known yet.
+
+**Truong this morning.** No member requests from him (section 2 empty, no
+page views): he wasn't signed in. His last signed-in visit was Dec 1, 9:34 PM
+ET (Dec 2, 9:34 AM in Hanoi) from 222.253.53.166, a VNPT address rather than
+Viettel: Dashboard for 5 s, Account for 8 s, then logout.
+
+**The 64 KB stall is a long-distance thing, not our server.** From 8:30 to
+10:00, downloads cut off at exactly 65,536 bytes: his PC's address
+(171.243.48.5) 53, then five other addresses with 1 to 9 each, mostly what look
+like Indian mobile ranges. No US addresses. Viettel shares IPv4 addresses
+between customers, so a few of those 53 could be someone else, but he was on it
+at 9:07.
+
+**From `make diagnose-user`:** the plan ended at 9:30:35 AM ET (tier now
+`public`). On Monday at 6:43 AM ET he first **accepted the in-app save offer**
+(25% off for a year) and then canceled anyway at 6:56: the slowness outweighed
+the discount. That discount went with the old subscription. If he keeps the
+plan after the free month, it renews at the full $39, so don't quote him a
+price without checking.
+
+### The open slowdown: where the time goes (any time)
+
+Reads the copy saved this morning; nothing on the box changes.
+
+```bash
+cd ~/incident-2026-12-02-truong-9am
+kv='{delete f; for(i=1;i<=NF;i++){n=index($i,"="); if(n) f[substr($i,1,n-1)]=substr($i,n+1)}}'
+echo "== A. Where the server's time went after the open (9:30-10:30 ET), by endpoint, with 8:00-9:00 for comparison (requests over 60 s left out; see B)"
+zcat api.txt.gz | awk "$kv"'{t=substr($1,12,5); w=""; if(t>="08:00" && t<"09:00") w="B"; else if(t>="09:30" && t<"10:30") w="A"; if(w!="" && f["duration_ms"]+0 <= 60000) print w, f["path"], f["duration_ms"]}' | sort -k1,1 -k2,2 -k3,3g | awk '{k=$1 SUBSEP $2; c[k]++; v[k,c[k]]=$3; s[k]+=$3; if($1=="A") tot+=$3; paths[$2]=1} END{for(p in paths){ka="A" SUBSEP p; kb="B" SUBSEP p; na=c[ka]+0; nb=c[kb]+0; if(na==0) continue; pa=int(na*0.95); if(pa<na*0.95)pa++; if(pa<1)pa=1; pb=int(nb*0.95); if(pb<nb*0.95)pb++; if(pb<1)pb=1; printf "  %5.1f%% of time  %7d req  median %6.0f ms  95%% %7.0f ms  | before: median %6s  95%% %7s  %s\n", 100*s[ka]/tot, na, v[ka,int((na+1)/2)], v[ka,pa], (nb? sprintf("%.0f",v[kb,int((nb+1)/2)]) : "-"), (nb? sprintf("%.0f",v[kb,pb]) : "-"), p}}' | sort -k1,1gr | head -15
+echo "== B. The 10 longest requests after the open"
+zcat api.txt.gz | awk "$kv"'{t=substr($1,12,8); if(t>="09:30:00") printf "  %9.0f ms  ended %s ET  %-8s %s\n", f["duration_ms"], t, f["caller_kind"], f["path"]}' | sort -gr | head -10
+echo "== C. Server CPU by hour (ET), yesterday and today"
+jq -r '.hourly[] | select(((.bucket_start|startswith("2026-12-01T")) or (.bucket_start|startswith("2026-12-02T"))) and .bucket_start[11:13] >= "06" and .bucket_start[11:13] <= "11") | "  \(.bucket_start[0:10]) \(.bucket_start[11:16]) ET  cpu avg \((.metrics.cpu_pct.avg // 0) | floor)%  max \((.metrics.cpu_pct.max // 0) | floor)%"' ~/monitoring/state.json
+```
+
+- **A** shows whether a few heavy endpoints eat the server after the open or
+  everything slows together. The "before" columns show what each one costs
+  when the box is quiet.
+- **B** shows whether the 30- and 40-minute requests are streams that are
+  meant to stay open, or requests that hung.
+- **C** shows whether the 2 CPUs are saturated at the open.
+
+Paste the output to Claude. The fix would be its own job in zerogex-oa.
 
 ## Update Wed Dec 2: his trace, and "worst around 9 AM EST"
 
@@ -112,9 +177,9 @@ Thank you, that's exactly what I needed, and the timing you mentioned is a real 
 
 Your screenshot shows that your connection reaches our network in Singapore rather than in Vietnam, and from there it crosses to our servers in the US. Nothing else on it looks unusual: no VPN, and a modern connection type.
 
-9:00 AM Eastern is 9:00 PM in Vietnam, usually the busiest time of day for home internet. I checked our servers at that hour this morning, and they were answering as quickly as at any other time. So the slowdown is most likely on the international part of your route at your evening peak. That part is outside my control, but I've already removed the background downloads that were competing with your pages, so the site now sends you less at once.
+9:00 AM Eastern is 9:00 PM in Vietnam, usually the busiest time of day for home internet, and your route to us is a long one. I also found something on our side: our servers get slower for everyone in the first hour after the US market opens at 9:30 AM Eastern, which is 9:30 PM for you, and that adds to what you see. I'm looking into that, and I've already removed the background downloads that were competing with your pages, so the site now sends you less at once.
 
-Your subscription ended this morning. I've added a free month of access so you can keep using ZeroGEX while I keep looking into this. Nothing will be charged, and it simply ends on January 2 unless you choose to keep your plan from the Account page.
+Your subscription ended this morning. I've added a free month of access so you can keep using ZeroGEX while I work on this. Nothing will be charged, and it simply ends on January 2 unless you choose to keep your plan from the Account page.
 
 If you're up for one more test: tonight around 9 PM, when it's slow, open Command Prompt on your PC (press Windows+R, type cmd and press Enter), run ping -n 20 zerogex.io, and send me a screenshot. It shows whether the delay is on the way to Singapore or after it, which tells me whether a change on our side could help.
 
@@ -122,8 +187,8 @@ Best,
 Michael
 Founder, ZeroGEX
 
-Send it only after the free month is applied, and with the "I checked our
-servers" sentence only if check 1 came back clean.
+Send it only after the free month is applied. The server sentence changed
+after the 9 AM check: check 1 was not clean, so it now says what we found.
 
 ### If he sends the ping
 
