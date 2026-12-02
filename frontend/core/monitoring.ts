@@ -30,6 +30,7 @@ import {
   higherTrafficTier,
   isTrafficTier,
   normalizeDailyTrafficSummary,
+  parseTrafficArchive,
   summarizeTrafficBucket,
   trafficTierOf,
   type DailyTrafficSummary,
@@ -88,6 +89,9 @@ import {
 const STORE_PATH = process.env.MONITORING_STORE_PATH ?? path.join(process.cwd(), 'data', 'monitoring.json');
 const SIGNUP_STORE_PATH = process.env.SIGNUP_STORE_PATH ?? path.join(process.cwd(), 'data', 'signups.json');
 const MRR_STORE_PATH = process.env.MRR_STORE_PATH ?? path.join(process.cwd(), 'data', 'mrr.json');
+// Read-only here: only scripts/import-traffic-history.mts writes it.
+const TRAFFIC_ARCHIVE_PATH =
+  process.env.MONITORING_ARCHIVE_PATH ?? path.join(process.cwd(), 'data', 'monitoring-archive.json');
 const FLUSH_INTERVAL_MS = 60_000;
 const PRUNE_INTERVAL_MS = 60 * 60_000;
 // How often the background sampler captures a daily MRR/subscriber point so the
@@ -605,12 +609,27 @@ function bucketToPoint(key: string, bucket: MonitoringBucket | undefined): Monit
   return { bucket: key, ...summarizeTrafficBucket(bucket ?? emptyBucket()) };
 }
 
+// Days recovered from the monitoring backups (scripts/import-traffic-history.mts),
+// for the Daily charts to fall back on. Empty when nothing was ever imported.
+function readTrafficArchive(): Record<string, DailyTrafficSummary> {
+  try {
+    return parseTrafficArchive(JSON.parse(fs.readFileSync(/*turbopackIgnore: true*/ TRAFFIC_ARCHIVE_PATH, 'utf8')));
+  } catch {
+    return {};
+  }
+}
+
 // A Daily chart point: the day's full bucket while it still has one (the newest
-// MAX_DAILY days), else the summary it was folded into.
-function dailyPoint(key: string, live: StoreShape): MonitoringSnapshotPoint {
+// MAX_DAILY days), else the summary it was folded into, else what the import
+// recovered from a backup.
+function dailyPoint(
+  key: string,
+  live: StoreShape,
+  archive: Readonly<Record<string, DailyTrafficSummary>>,
+): MonitoringSnapshotPoint {
   const full = live.daily[key];
   if (full) return bucketToPoint(key, full);
-  const summary = live.dailyHistory[key];
+  const summary = live.dailyHistory[key] ?? archive[key];
   return summary ? { bucket: key, ...summary } : bucketToPoint(key, undefined);
 }
 
@@ -2054,6 +2073,7 @@ export function getSnapshot(): MonitoringSnapshot {
   // a separate Next.js 16 runtime and its in-memory store is invisible
   // here. The file it persists every 60s is the only shared source of truth.
   const live = readStoreFromDisk();
+  const archive = readTrafficArchive();
   const now = new Date();
   const hourlyKeys = generateHourlyKeys(now);
   const dailyKeys = generateDailyKeys(now, TRAFFIC_DAILY_DAYS);
@@ -2086,7 +2106,7 @@ export function getSnapshot(): MonitoringSnapshot {
     subscriberLedger: buildSubscriberLedgerSnapshot(now, ledger),
     subscriberProjection: buildSubscriberProjection(now, signups, conveyorParts),
     hourly: hourlyKeys.map((key) => bucketToPoint(key, live.hourly[key])),
-    daily: dailyKeys.map((key) => dailyPoint(key, live)),
+    daily: dailyKeys.map((key) => dailyPoint(key, live, archive)),
     // The newest MAX_DAILY days: folded days keep no per-IP or per-user detail.
     topIps: aggregateTopIps(live.daily, 10),
     topUsers: aggregateTopUsers(live.daily, 10),

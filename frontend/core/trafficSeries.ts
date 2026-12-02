@@ -1,9 +1,10 @@
 // Pure helpers behind the traffic charts on Admin → Monitoring → Frontend
 // (Unique Users, Page Accesses, API Calls, Unique Source IPs): which tier a
-// signed-in request counts under, the users-by-tier split of a bucket, and the
+// signed-in request counts under, the users-by-tier split of a bucket, the
 // count-only summary a daily bucket is folded into once it ages out of full
-// detail. No `server-only`, DB, fs or "@/" imports, so the tests load it
-// directly; core/monitoring.ts does the I/O.
+// detail, and the days recovered from backups. No `server-only`, DB, fs or "@/"
+// imports, so the tests load it directly; core/monitoring.ts and
+// scripts/import-traffic-history.mts do the I/O.
 
 import { normalizeTier } from './auth.ts';
 
@@ -135,4 +136,123 @@ export function compactDailyBuckets(
     changed = true;
   }
   return changed;
+}
+
+// ---------------------------------------------------------------------------
+// Days recovered from the monitoring backups (scripts/import-traffic-history.mts)
+// ---------------------------------------------------------------------------
+
+const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
+
+// A daily bucket from a copy of monitoring.json, in any shape the store has
+// had (backups predate userTiers); null when it isn't one.
+function storedTrafficBucket(raw: unknown): TrafficBucketCounts | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+  const userTiers: Record<string, TrafficTier> = {};
+  if (r.userTiers && typeof r.userTiers === 'object') {
+    for (const [user, tier] of Object.entries(r.userTiers)) {
+      if (isTrafficTier(tier)) userTiers[user] = tier;
+    }
+  }
+  return {
+    apiCalls: count(r.apiCalls),
+    pageAccesses: count(r.pageAccesses),
+    users: Array.isArray(r.users) ? r.users.filter((u): u is string => typeof u === 'string') : [],
+    userTiers,
+    ipCounts: r.ipCounts && typeof r.ipCounts === 'object' ? (r.ipCounts as Record<string, number>) : {},
+  };
+}
+
+// Every day a copy of monitoring.json can put on the Daily charts: its full
+// daily buckets, summarized, and the summaries it kept for older days. Where a
+// copy holds both for one day, the full bucket wins.
+export function trafficDaysFromStore(raw: unknown): Record<string, DailyTrafficSummary> {
+  const out: Record<string, DailyTrafficSummary> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  const store = raw as Record<string, unknown>;
+  if (store.dailyHistory && typeof store.dailyHistory === 'object') {
+    for (const [day, value] of Object.entries(store.dailyHistory)) {
+      const summary = DAY_KEY.test(day) ? normalizeDailyTrafficSummary(value) : null;
+      if (summary) out[day] = summary;
+    }
+  }
+  if (store.daily && typeof store.daily === 'object') {
+    for (const [day, value] of Object.entries(store.daily)) {
+      const bucket = DAY_KEY.test(day) ? storedTrafficBucket(value) : null;
+      if (bucket) out[day] = summarizeTrafficBucket(bucket);
+    }
+  }
+  return out;
+}
+
+// frontend/data/monitoring-archive.json: the days the import recovered. The app
+// reads it for days its live store doesn't hold and never writes it, so the
+// import can run while the site is up without racing the store's writer.
+export type TrafficArchiveFile = {
+  version: 1;
+  importedAt: string;
+  days: Record<string, DailyTrafficSummary>;
+};
+
+export function parseTrafficArchive(raw: unknown): Record<string, DailyTrafficSummary> {
+  const out: Record<string, DailyTrafficSummary> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  const file = raw as Record<string, unknown>;
+  if (file.version !== 1 || !file.days || typeof file.days !== 'object') return out;
+  for (const [day, value] of Object.entries(file.days)) {
+    const summary = DAY_KEY.test(day) ? normalizeDailyTrafficSummary(value) : null;
+    if (summary) out[day] = summary;
+  }
+  return out;
+}
+
+// When a backup was taken, from the name `make backup-monitoring` gives it
+// (monitoring-data-YYYYMMDD-HHMMSS.tar.gz, in the server's clock, read as UTC:
+// it only orders and spaces the backups). Null for any other file.
+export function backupTakenAt(name: string): number | null {
+  const m = /^monitoring-data-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})\.tar\.gz$/.exec(name);
+  if (!m) return null;
+  const [year, month, day, hour, minute, second] = m.slice(1).map(Number);
+  const at = Date.UTC(year, month - 1, day, hour, minute, second);
+  return Number.isNaN(at) ? null : at;
+}
+
+// Which backups to read. Each one holds at least the 90 days before it was
+// taken, so one every `spacingMs` (a month) covers every day several times
+// over: the newest, then each next one at least `spacingMs` older than the
+// last pick, and always the oldest, which alone holds the earliest days.
+// Anything taken before `windowStartMs` holds no day the charts show.
+export function pickBackups<T extends { takenAt: number }>(backups: readonly T[], windowStartMs: number, spacingMs: number): T[] {
+  const inWindow = backups.filter((b) => b.takenAt >= windowStartMs).sort((a, b) => b.takenAt - a.takenAt);
+  const picked: T[] = [];
+  for (const backup of inWindow) {
+    const last = picked.at(-1);
+    if (!last || last.takenAt - backup.takenAt >= spacingMs) picked.push(backup);
+  }
+  const oldest = inWindow.at(-1);
+  if (oldest && picked.at(-1) !== oldest) picked.push(oldest);
+  return picked;
+}
+
+// Folds the days read from backup copies into what the archive already holds,
+// dropping days before `firstDay`. A day counts only up, so where two copies
+// disagree, the one with more recorded hits is the more complete: a copy taken
+// mid-day holds that day only in part.
+export function mergeTrafficDays(
+  existing: Readonly<Record<string, DailyTrafficSummary>>,
+  copies: ReadonlyArray<Readonly<Record<string, DailyTrafficSummary>>>,
+  firstDay: string,
+): Record<string, DailyTrafficSummary> {
+  const hits = (s: DailyTrafficSummary) => s.apiCalls + s.pageAccesses;
+  const merged: Record<string, DailyTrafficSummary> = {};
+  for (const days of [existing, ...copies]) {
+    for (const [day, summary] of Object.entries(days)) {
+      if (day < firstDay) continue;
+      const held = merged[day];
+      if (!held || hits(summary) > hits(held)) merged[day] = summary;
+    }
+  }
+  return merged;
 }
