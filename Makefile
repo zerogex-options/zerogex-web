@@ -1,4 +1,4 @@
-.PHONY: integration-assets bookmap-addon help install dev build rebuild start stop restart logs status users x-handles referrals attribute-referral send-403-notice migrate migrate-tiers all-to-pro delete-user seed-founders grant-founding grant-founding-on-existing-sub apply-founding-lifetime founding-demote founding-cohort-revoke-backfill unit-failure-alert activate-late-founder extend-trial gift-month quarterly-receipt foh-revenue foh-donation-reminder signup-alarm set-cancellation pause-subscription resume-subscription cancel-subscription reactivate-member honor-winback-discount recover-orphan-payment unwind-orphan-recovery reinstate-paid-period backfill-recovery-pointers scan-orphan-payments orphan-payment-alerts clear-zombie-customers backfill-daily-metrics backfill-payment-declines audit-trial-conversions decline-by-source decline-timing decline-diagnostics normalize-utm-sources open-invoice-recovery resend-payment-failed send-founder-notes payment-failure-roundup sync-search-console search-console-report indexnow webhook-health cancellation-alerts trial-reminders trial-engagement renewal-engagement trial-value-nudge payment-failed-preview verified-never-paid verify-reminders daily-levels preopen-read levels-subscribers winback return-intent cancel-reason-followup reactivation backfill-reactivation-entitlement checkout-recovery founding-final-call public-cohort cancellations churn-breakdown scan-late-discount-reconcile scan-trial-activation backfill-refund-audit backfill-courtesy-refunds enable-portal-cancel-reasons save-url reset-save-latch gex-rank-backtest forecast-range-width diagnose-user subscriber-headcount verify-bucket-migration reset-user-for-testing dedupe-payment-methods grant-partner-pro revoke-partner move-partner-promo partner-grant-expiry partner-grant-revoke-backfill partners partner-commissions repair-refund-commissions backup-monitoring backup-auth auth-backups-prune janitor janitor-noconfirm email-audit clean deploy logo og-check verify-gate blog-images ninjatrader-package trace-payment-claim void-stale-invoices duplicate-accounts renewal-reminders plan-offers pro-interest-email money-back-refund setup-pricing setup-black-friday setup-billing-portal money-back-sweep enforce-payment-grace no-card-trials
+.PHONY: integration-assets bookmap-addon help install dev build rebuild start stop restart logs status users x-handles referrals attribute-referral send-403-notice migrate migrate-tiers all-to-pro delete-user seed-founders grant-founding grant-founding-on-existing-sub apply-founding-lifetime founding-demote founding-cohort-revoke-backfill unit-failure-alert activate-late-founder extend-trial gift-month quarterly-receipt foh-revenue foh-donation-reminder signup-alarm set-cancellation pause-subscription resume-subscription cancel-subscription reactivate-member honor-winback-discount recover-orphan-payment unwind-orphan-recovery reinstate-paid-period backfill-recovery-pointers scan-orphan-payments orphan-payment-alerts clear-zombie-customers backfill-daily-metrics backfill-payment-declines audit-trial-conversions decline-by-source decline-timing decline-diagnostics normalize-utm-sources open-invoice-recovery resend-payment-failed send-founder-notes payment-failure-roundup sync-search-console search-console-report indexnow webhook-health cancellation-alerts trial-reminders trial-engagement renewal-engagement trial-value-nudge payment-failed-preview verified-never-paid verify-reminders daily-levels preopen-read levels-subscribers winback return-intent cancel-reason-followup reactivation backfill-reactivation-entitlement checkout-recovery founding-final-call public-cohort cancellations churn-breakdown scan-late-discount-reconcile scan-trial-activation backfill-refund-audit backfill-courtesy-refunds enable-portal-cancel-reasons save-url reset-save-latch gex-rank-backtest forecast-range-width diagnose-user subscriber-headcount verify-bucket-migration reset-user-for-testing dedupe-payment-methods grant-partner-pro revoke-partner move-partner-promo partner-grant-expiry partner-grant-revoke-backfill partners partner-commissions repair-refund-commissions backup-monitoring import-traffic-history backup-auth auth-backups-prune janitor janitor-noconfirm email-audit clean deploy logo og-check verify-gate blog-images ninjatrader-package trace-payment-claim void-stale-invoices duplicate-accounts renewal-reminders plan-offers pro-interest-email money-back-refund setup-pricing setup-black-friday setup-billing-portal money-back-sweep enforce-payment-grace no-card-trials
 help:
 	@echo "ZeroGEX Web - Available Commands:"
 	@echo ""
@@ -121,6 +121,7 @@ help:
 	@echo "  make scan-payment-method-drift [VERBOSE=1] - Sweep every billable subscription for one pinned to a payment method the member has since replaced (the renewal that fails again next month after they rescued the last invoice with a new card). Read-only"
 	@echo "  make verify-bucket-migration - Read-only dry-run: does the per-subscription Total Subscribers migration move anyone between chart lines? Must read zero before deploying (NAMES=1 to list)"
 	@echo "  make backup-monitoring - Backup Admin->Monitoring JSON data (S3_BUCKET=s3://... optional)"
+	@echo "  make import-traffic-history - Load the older days of the Daily traffic charts (Admin->Monitoring->Frontend) from the monitoring backups, local and S3 (S3_BUCKET is read from deploy/systemd/monitoring-backup.env). Safe while the site is up; re-runnable. DRY_RUN=1 to only report"
 	@echo "  make backup-auth - Online backup of the SQLite auth DB (S3_BUCKET=, BACKUP_GPG_RECIPIENT= optional)"
 	@echo "  make auth-backups-prune - Prune old auth-DB backups: delete auth-*.db.gz* older than AUTH_BACKUP_RETENTION_DAYS (default 30) but ALWAYS keep the newest AUTH_BACKUP_KEEP (default 48; 0 = raw mtime-only). Shared by backup-auth + janitor"
 	@echo "  make janitor     - Nightly cleanup (interactive): prune auth backups (keep-newest floor) + drop frontend/.next/cache + npm cache clean. Prints the plan and asks before acting"
@@ -1804,9 +1805,11 @@ enable-portal-cancel-reasons:
 	@cd frontend && bash -lc 'source $$HOME/.nvm/nvm.sh && nvm use 22 >/dev/null && node --experimental-strip-types --no-warnings scripts/enable-portal-cancel-reasons.mts $(if $(DRY_RUN),--dry-run,) $(if $(YES),--yes,)'
 
 # Backup Admin->Monitoring data files (frontend/data/monitoring.json,
-# signups.json, and mrr.json) into a timestamped tar.gz. signups.json and
-# mrr.json hold the append-only daily subscriber/MRR history and are the only
-# copy of it, so this is what keeps those daily numbers durable off-box.
+# signups.json, mrr.json, and monitoring-archive.json, the older traffic days
+# `make import-traffic-history` recovered) into a timestamped tar.gz.
+# signups.json and mrr.json hold the append-only daily subscriber/MRR history
+# and are the only copy of it, so this is what keeps those daily numbers
+# durable off-box.
 # Defaults to a dir OUTSIDE the repo so archives are not swept into the
 # whole-app backup or git. Files are written atomically by the app, so this is
 # safe to run live. Set S3_BUCKET to also upload (e.g.
@@ -1815,7 +1818,7 @@ enable-portal-cancel-reasons:
 BACKUP_DIR ?= $(HOME)/zerogex-monitoring-backups
 BACKUP_RETENTION_DAYS ?= 30
 backup-monitoring:
-	@if [ ! -f frontend/data/monitoring.json ] && [ ! -f frontend/data/signups.json ] && [ ! -f frontend/data/mrr.json ]; then \
+	@if [ ! -f frontend/data/monitoring.json ] && [ ! -f frontend/data/signups.json ] && [ ! -f frontend/data/mrr.json ] && [ ! -f frontend/data/monitoring-archive.json ]; then \
 		echo "No monitoring data found in frontend/data/ (nothing to back up)."; \
 		exit 0; \
 	fi; \
@@ -1826,6 +1829,7 @@ backup-monitoring:
 	if [ -f frontend/data/monitoring.json ]; then files="$$files monitoring.json"; fi; \
 	if [ -f frontend/data/signups.json ]; then files="$$files signups.json"; fi; \
 	if [ -f frontend/data/mrr.json ]; then files="$$files mrr.json"; fi; \
+	if [ -f frontend/data/monitoring-archive.json ]; then files="$$files monitoring-archive.json"; fi; \
 	tar -czf "$$archive" -C frontend/data $$files && echo "Created $$archive"; \
 	if [ -n "$(S3_BUCKET)" ]; then \
 		if command -v aws >/dev/null 2>&1; then \
@@ -1837,6 +1841,18 @@ backup-monitoring:
 	fi; \
 	find "$(BACKUP_DIR)" -name 'monitoring-data-*.tar.gz' -mtime +$(BACKUP_RETENTION_DAYS) -delete; \
 	echo "Backup complete. Local dir: $(BACKUP_DIR) (retention: $(BACKUP_RETENTION_DAYS) days)."
+
+# Put the older days back on the Daily traffic charts (Admin -> Monitoring ->
+# Frontend: Unique Users, Page Accesses, API Calls, Unique Source IPs). They
+# reach back a year, but the live store used to delete each day after 90, so
+# those days are only in the backups above. Reads about one backup a month,
+# local and (with S3_BUCKET, here or in deploy/systemd/monitoring-backup.env)
+# from S3, and writes frontend/data/monitoring-archive.json, which the app
+# reads but never writes: safe while the site is up, no restart, re-runnable.
+#   make import-traffic-history DRY_RUN=1   # report only
+#   make import-traffic-history
+import-traffic-history:
+	@cd frontend && bash -lc 'source $$HOME/.nvm/nvm.sh && nvm use 22 >/dev/null && node --experimental-strip-types --no-warnings scripts/import-traffic-history.mts'
 
 # Backup the SQLite auth database (users, sessions, OAuth identities,
 # password-reset tokens, audit log). This file has NO other backup, so

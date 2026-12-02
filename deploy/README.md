@@ -699,13 +699,18 @@ This backs up daily at 2 AM and keeps 7 days of backups.
 
 ### Monitoring Data Backup
 
-The Admin -> Monitoring charts read three JSON files that live only on the
+The Admin -> Monitoring charts read these JSON files, which live only on the
 server. They are gitignored, so they are **not** in the application code
 backup unless you tar the whole directory:
 
-- `frontend/data/monitoring.json` - API calls, page accesses, unique users/IPs
+- `frontend/data/monitoring.json` - API calls, page accesses, unique users/IPs:
+  hourly for 30 days, daily for a year (per-IP and per-user detail, behind Top
+  Source IPs and Top Users, for the newest 90 days)
 - `frontend/data/signups.json` - daily Basic/Pro/paying subscriber totals
 - `frontend/data/mrr.json` - daily MRR + active/trialing subscriber history
+- `frontend/data/monitoring-archive.json` - older traffic days recovered from
+  these backups by `make import-traffic-history` (see below); only present
+  after a run, and only that command writes it
 
 `signups.json` and `mrr.json` are **append-only, never pruned, and the only
 copy** of the daily subscriber/MRR history — losing the instance volume loses
@@ -739,6 +744,27 @@ Restore by extracting an archive back into place:
 tar -xzf ~/zerogex-monitoring-backups/monitoring-data-YYYYMMDD-HHMMSS.tar.gz -C ~/zerogex-web/frontend/data/
 make restart
 ```
+
+#### Loading older traffic days from the backups
+
+The Daily traffic charts (Unique Users, Page Accesses, API Calls, Unique Source
+IPs) reach back a year, but `monitoring.json` used to delete each day after 90.
+The older days survive in these backups, each of which holds the 90 days before
+it was taken. To put them back on the charts:
+
+```bash
+cd ~/zerogex-web
+make import-traffic-history DRY_RUN=1    # what it would add; writes nothing
+make import-traffic-history
+```
+
+It reads about one backup a month from `BACKUP_DIR` and, when `S3_BUCKET` is
+set (on the command line or in `deploy/systemd/monitoring-backup.env`), from
+S3 with the `aws` CLI, then writes `frontend/data/monitoring-archive.json`. The
+app reads that file for days `monitoring.json` doesn't hold and never writes
+it, so this runs against the live site with no restart. Re-running only adds
+days; delete the file to undo. Recovered days predate the tier split, so they
+show as "Not tracked" on Unique Users.
 
 ### Auth Database Backups
 

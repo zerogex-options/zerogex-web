@@ -3,11 +3,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
+  backupTakenAt,
   compactDailyBuckets,
   countUsersByTier,
   higherTrafficTier,
+  mergeTrafficDays,
   normalizeDailyTrafficSummary,
+  parseTrafficArchive,
+  pickBackups,
   summarizeTrafficBucket,
+  trafficDaysFromStore,
   trafficTierOf,
   type DailyTrafficSummary,
   type TrafficBucketCounts,
@@ -158,6 +163,119 @@ test('summaries past the history cap are dropped, oldest first', () => {
   assert.equal(compactDailyBuckets(daily, history, 1, 3), true);
   assert.deepEqual(Object.keys(daily), ['2026-01-06']);
   assert.deepEqual(Object.keys(history).sort(), ['2026-01-02', '2026-01-03', '2026-01-05']);
+});
+
+// ---------------------------------------------------------------------------
+// Recovering older days from the monitoring backups
+// ---------------------------------------------------------------------------
+
+const summary = (apiCalls: number, uniqueUsers = 1): DailyTrafficSummary => ({
+  apiCalls,
+  pageAccesses: 0,
+  uniqueUsers,
+  uniqueIps: 1,
+  usersPro: 0,
+  usersBasic: 0,
+  usersPublic: 0,
+  usersUntracked: uniqueUsers,
+});
+
+test('a backup copy of the store yields every day it can chart', () => {
+  // The shape every backup taken before the year-long charts has: full daily
+  // buckets only, no userTiers, plus keys that aren't days.
+  const legacy = {
+    version: 1,
+    hourly: { '2026-03-01T10': { apiCalls: 99, users: ['x'] } },
+    daily: {
+      '2026-03-01': { apiCalls: 40, pageAccesses: 7, users: ['a', 'b'], userCounts: { a: 3, b: 1 }, ipCounts: { ip1: 2, ip2: 9 } },
+      '2026-03-02': { apiCalls: 5, users: ['a', 42], ipCounts: {} },
+      'not-a-day': { apiCalls: 1 },
+    },
+    lastFlushAt: null,
+  };
+  const days = trafficDaysFromStore(legacy);
+  assert.deepEqual(Object.keys(days).sort(), ['2026-03-01', '2026-03-02']);
+  assert.deepEqual(days['2026-03-01'], {
+    apiCalls: 40,
+    pageAccesses: 7,
+    uniqueUsers: 2,
+    uniqueIps: 2,
+    usersPro: 0,
+    usersBasic: 0,
+    usersPublic: 0,
+    usersUntracked: 2,
+  });
+  // Non-string user ids are dropped rather than counted.
+  assert.equal(days['2026-03-02'].uniqueUsers, 1);
+
+  // Newer backups also carry folded summaries, and tiers on full buckets.
+  const current = {
+    daily: { '2026-06-02': { apiCalls: 3, users: ['p'], userTiers: { p: 'pro' }, ipCounts: { ip: 1 } } },
+    dailyHistory: { '2026-03-05': summary(12, 4), '2026-06-02': summary(1) },
+  };
+  const fromCurrent = trafficDaysFromStore(current);
+  assert.deepEqual(fromCurrent['2026-03-05'], summary(12, 4));
+  assert.equal(fromCurrent['2026-06-02'].apiCalls, 3, 'a full bucket beats a summary of the same day');
+  assert.equal(fromCurrent['2026-06-02'].usersPro, 1);
+
+  for (const junk of [null, 'x', 42, [], {}]) assert.deepEqual(trafficDaysFromStore(junk), {});
+});
+
+test('the archive file reads back its days and nothing else', () => {
+  const days = { '2026-02-01': summary(10), '2026-02-02': summary(20) };
+  assert.deepEqual(parseTrafficArchive(JSON.parse(JSON.stringify({ version: 1, importedAt: 'x', days }))), days);
+  assert.deepEqual(parseTrafficArchive({ version: 2, days }), {}, 'an unknown version is ignored, not guessed at');
+  assert.deepEqual(parseTrafficArchive({ version: 1, days: { nope: summary(1), '2026-02-03': 'junk' } }), {});
+  assert.deepEqual(parseTrafficArchive(null), {});
+});
+
+test('backup names give the time each was taken', () => {
+  assert.equal(backupTakenAt('monitoring-data-20260115-060012.tar.gz'), Date.UTC(2026, 0, 15, 6, 0, 12));
+  for (const other of ['auth-20260115-060012.db.gz', 'monitoring-data-2026-01-15.tar.gz', 'monitoring-data-20260115-060012.tar.gz.tmp', '']) {
+    assert.equal(backupTakenAt(other), null, other);
+  }
+});
+
+test('about one backup a month is read, back to the oldest one in the window', () => {
+  const day = (n: number) => Date.UTC(2026, 0, 1) + n * 86_400_000;
+  // Four backups a day for 200 days, as the 6-hour timer takes them.
+  const all = Array.from({ length: 800 }, (_, i) => ({ takenAt: day(0) + i * 6 * 3_600_000 }));
+  const windowStart = day(20);
+  const picked = pickBackups(all, windowStart, 30 * 86_400_000);
+
+  assert.equal(picked[0].takenAt, all.at(-1)!.takenAt, 'starts from the newest');
+  for (let i = 1; i < picked.length - 1; i++) {
+    assert.ok(picked[i - 1].takenAt - picked[i].takenAt >= 30 * 86_400_000, 'at least a month apart');
+  }
+  const oldestInWindow = all.find((b) => b.takenAt >= windowStart)!;
+  assert.equal(picked.at(-1), oldestInWindow, 'always ends on the oldest backup inside the window');
+  assert.ok(picked.every((b) => b.takenAt >= windowStart), 'nothing from before the window');
+  assert.ok(picked.length <= 8, `${picked.length} backups, not hundreds`);
+
+  // Every day from the window start on sits inside some pick's 90-day span.
+  for (let d = 20; d < 200; d++) {
+    assert.ok(
+      picked.some((b) => b.takenAt >= day(d) && b.takenAt - 89 * 86_400_000 <= day(d)),
+      `day ${d} is covered`,
+    );
+  }
+
+  assert.deepEqual(pickBackups([], windowStart, 30 * 86_400_000), []);
+  assert.deepEqual(pickBackups([{ takenAt: day(1) }], windowStart, 30 * 86_400_000), [], 'too old to hold a charted day');
+});
+
+test('merging keeps the most complete copy of each day and drops days off the chart', () => {
+  const existing = { '2026-01-10': summary(50), '2025-12-01': summary(5) };
+  // The older backup caught Jan 20 mid-day; the newer one has it whole.
+  const olderCopy = { '2026-01-10': summary(50), '2026-01-20': summary(8) };
+  const newerCopy = { '2026-01-20': summary(30), '2026-01-21': summary(4) };
+  const merged = mergeTrafficDays(existing, [olderCopy, newerCopy], '2026-01-01');
+  assert.deepEqual(Object.keys(merged).sort(), ['2026-01-10', '2026-01-20', '2026-01-21']);
+  assert.equal(merged['2026-01-20'].apiCalls, 30);
+  // Order doesn't matter: a partial copy read last still loses.
+  assert.equal(mergeTrafficDays({}, [newerCopy, olderCopy], '2026-01-01')['2026-01-20'].apiCalls, 30);
+  // An earlier import is kept when no backup has the day any more.
+  assert.equal(mergeTrafficDays(existing, [], '2026-01-01')['2026-01-10'].apiCalls, 50);
 });
 
 test('the request proxy passes the viewer tier through to the traffic store', () => {
