@@ -12,6 +12,11 @@
 // to "the email promised an extended trial / a discount, why doesn't checkout
 // give it?", which is otherwise only visible by hand-querying the users table.
 //
+// Looks the account up by its exact address first. When there is none, it also
+// finds the account on another spelling of the same Gmail inbox (dots, a +tag,
+// googlemail.com), the way sign-in does, and says so above the report. Several
+// accounts on that inbox are listed instead of diagnosed. core/sameInbox.ts.
+//
 // Read-only — no DB or Stripe mutations.
 
 import fs from 'node:fs';
@@ -22,6 +27,7 @@ import Stripe from 'stripe';
 import { formatCardBrand } from '../core/stripeCard.ts';
 import { canonicalEmail } from '../core/moneyBackGuarantee.ts';
 import { buildPayUrl } from '../core/payLink.ts';
+import { findSameInbox } from '../core/sameInbox.ts';
 import { classifyTrialEngagement, daysSinceLastSeen } from '../core/trialEngagement.ts';
 import { classifySubscriberBucket, subscriptionPaidAt } from '../core/subscriberBucket.ts';
 import { previewNextInvoice, isNoUpcomingInvoiceError } from '../core/stripeInvoicePreview.ts';
@@ -111,6 +117,11 @@ A failed invoice also prints WHY the card was declined and what that implies
 for the follow-up — an issuer block and an empty account need opposite advice.
 An open invoice also prints its signed /pay link, the one to use in an email.
 
+An address with no account of its own still finds the account on another
+spelling of the same Gmail inbox (dots, a +tag, googlemail.com), as sign-in
+does, and says so at the top. If several accounts share that inbox, it lists
+them and stops.
+
 Options:
   -e, --email <email>   Target user. Required.
   -h, --help            Show this help.
@@ -147,6 +158,9 @@ function querySqlite<T = Record<string, unknown>>(dbPath: string, sql: string): 
     const out = execFileSync('sqlite3', ['-cmd', `.timeout ${SQLITE_BUSY_TIMEOUT_MS}`, '-json', dbPath, sql], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
+      // The same-inbox lookup below reads every address in the database, and
+      // the 1 MiB default would cut that off somewhere past ten thousand accounts.
+      maxBuffer: 64 * 1024 * 1024,
     }).trim();
     if (!out) return [];
     return JSON.parse(out) as T[];
@@ -255,9 +269,7 @@ const userCols = new Set(
 );
 const col = (name: string) => (userCols.has(name) ? name : `NULL AS ${name}`);
 
-const rows = querySqlite<UserRow>(
-  dbPath,
-  `SELECT id, email, tier, created_at, email_verified_at,
+const userColumns = `id, email, tier, created_at, email_verified_at,
           terms_accepted_at, terms_version_accepted, last_seen_at,
           founding_eligible, founding_member_started_at, founding_lifetime_applied_at,
           paid_welcome_email_sent_at, subscription_lapsed, subscription_status,
@@ -273,17 +285,70 @@ const rows = querySqlite<UserRow>(
           ${col('verified_never_paid_email_sent_at')},
           ${col('reactivation_email_sent_at')},
           ${col('winback_email_sent_at')},
-          ${col('paused_until')}
+          ${col('paused_until')}`;
+
+const rows = querySqlite<UserRow>(
+  dbPath,
+  `SELECT ${userColumns}
    FROM users
    WHERE LOWER(email) = '${escapeSqlLiteral(cliArgs.email.toLowerCase())}'
    LIMIT 1;`,
 );
 
-if (rows.length === 0) {
-  console.error(`No user found with email ${cliArgs.email}`);
-  process.exit(1);
+// No account has exactly the address asked about. Sign-in would still find one
+// on another spelling of the same Gmail inbox (core/mailboxKey.ts), so look
+// there before saying there is none: "No user found" reads like "never
+// registered", and a member who writes in from another spelling than the one
+// they signed up with may well have paid. Every address is compared with
+// mailboxKey itself (core/sameInbox.ts), read from users.email as `make
+// gmail-duplicates` does, so the answer does not depend on users.mailbox_key
+// being present or current. Soft-deleted accounts count, as they do above.
+function userOnSameInbox(typed: string): UserRow {
+  const sameInbox = findSameInbox(
+    typed,
+    querySqlite<{ id: string; email: string }>(dbPath, 'SELECT id, email FROM users;'),
+  );
+  if (sameInbox.kind === 'none') {
+    console.error(`No user found with email ${typed}`);
+    process.exit(1);
+  }
+  if (sameInbox.kind === 'several') {
+    const ids = sameInbox.accounts.map((account) => `'${escapeSqlLiteral(account.id)}'`).join(', ');
+    const listed = querySqlite<{
+      email: string;
+      tier: string | null;
+      subscription_status: string | null;
+      created_at: string | null;
+      deleted_at: string | null;
+    }>(
+      dbPath,
+      `SELECT email, tier, subscription_status, created_at, ${col('deleted_at')}
+         FROM users WHERE id IN (${ids}) ORDER BY created_at, id;`,
+    );
+    console.error(
+      `No account has exactly ${typed}, but ${listed.length} accounts are on the same inbox under other spellings:`,
+    );
+    for (const account of listed) {
+      const facts = [
+        account.tier ?? 'public',
+        account.subscription_status ?? 'no subscription',
+        `created ${(account.created_at ?? '-').slice(0, 10)}`,
+      ];
+      if (account.deleted_at) facts.push(`DELETED ${account.deleted_at.slice(0, 10)}`);
+      console.error(`  ${account.email} — ${facts.join(', ')}`);
+    }
+    console.error('Pick one and run it again: make diagnose-user EMAIL=<address>');
+    process.exit(1);
+  }
+  const [row] = querySqlite<UserRow>(
+    dbPath,
+    `SELECT ${userColumns} FROM users WHERE id = '${escapeSqlLiteral(sameInbox.account.id)}';`,
+  );
+  console.log(`NOTE: no account has exactly ${typed}; found ${row.email}, a different spelling of the same inbox.`);
+  return row;
 }
-const user = rows[0];
+
+const user = rows.length > 0 ? rows[0] : userOnSameInbox(cliArgs.email);
 
 type AuditRow = {
   type: string;
