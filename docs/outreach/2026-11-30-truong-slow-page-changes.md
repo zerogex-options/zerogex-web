@@ -3,12 +3,49 @@
 American English, and each paragraph in the draft is a single line, so it
 pastes straight into a mail client.
 
-> **Status (Wed Dec 2, about 12:30 PM ET):** the 9 AM check found our API
-> slows down for everyone in the first hour after the open, so the reply no
-> longer says our servers were as fast as ever; it says what we found. His
-> route is still the main cause: his Monday evening session was slow while we
-> answered in 6 ms. Next: apply the free month, send the reply, and run the
-> open-slowdown breakdown below (it reads the saved log copy, any time).
+> **Status (Wed Dec 2, about 1 PM ET):** free month applied (access through
+> Jan 2, 9:29 AM ET, no bill) and the reply sent. Waiting on his 9 PM ping. The
+> open slowdown turned out to be capacity: see the next section. It is its own
+> job now, in zerogex-oa, and no longer part of this thread.
+
+## The open slowdown is capacity (breakdown run Wed Dec 2)
+
+- **Everything slows together.** From 9:30 to 10:30 almost every endpoint's
+  slowest 5% took 2 to 3 s, the simplest included: a price check, 34 ms at the
+  95th before the open, took 2.3 s after. No single endpoint is the cause. The
+  busiest were the price check (110,605 requests in the hour, about 30 a
+  second) and chart history (103,332), the one-second polls of every open
+  chart.
+- **The server is nearly full from the open to at least noon, both days.**
+  CPU averaged 37 to 49% from 6 to 9 AM, then 78 to 79% in the 9 o'clock hour
+  and 88 to 94% from 10 to noon, with peaks of 94 to 98%. It's an 8-core box
+  (the nginx comments that say 2 vCPU are out of date).
+- **The 30- and 40-minute requests are the wall-alerts live stream**, which
+  stays open by design. The real outliers are strike-profile requests taking
+  28 to 57 s after 10 AM.
+- **Read:** the engines and the API share 8 cores, and their CPU caps already
+  add up to more than that (zerogex-oa `docs/runbooks/engine_box_split.md`).
+  When every chart opens at 9:30 they compete, and every request queues. In
+  October the same symptom went away with two more API workers; that only
+  works while cores are free, and they no longer are.
+- **Likely fix, already written up:** the engine-box split in that runbook,
+  done on a Saturday with no customer impact. Check first that the box, not the
+  database, is the limit: RDS was at 97 to 100% CPU in November afternoons
+  (zerogex-oa `docs/latest_cache_parity_2026-11-16.md`), and both boxes would
+  share it.
+
+To confirm, during market hours (a snapshot, changes nothing):
+
+```bash
+echo "== Cores"; nproc
+echo "== The whole box over 5 seconds (us = programs, id = idle, st = taken by the host)"
+vmstat 5 2 | sed -n '2p;4p'
+echo "== What's using the CPU right now (100% = one core)"
+top -b -c -w 200 -n 2 -d 5 -o %CPU | awk '/^top -/{n++} n==2' | sed -n '3p;7,24p' | cut -c1-170
+```
+
+And the database: AWS console, RDS, the instance, Monitoring, CPUUtilization
+for today 9:30 to 11:00 ET (14:30 to 16:00 UTC).
 
 ## Result of the 9 AM check (Wed Dec 2, about 12:30 PM ET)
 
