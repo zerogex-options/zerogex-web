@@ -19,6 +19,10 @@ closed:
 > `googlemail.com`, `gmail.com`, dotted and `+tag` spellings to one inbox, so
 > check those before creating the code (query below). He reached us through the
 > levels email, so no account at all is the likely answer.
+>
+> **Checked Dec 2:** the Gmail-aware lookup below returned no rows, so he has
+> no account under any spelling and the first-time code works for him. The
+> reply goes as drafted, once `SAFFA50` exists in Stripe.
 
 ## The read
 
