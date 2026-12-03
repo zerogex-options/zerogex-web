@@ -47,6 +47,28 @@ top -b -c -w 200 -n 2 -d 5 -o %CPU | awk '/^top -/{n++} n==2' | sed -n '3p;7,24p
 And the database: AWS console, RDS, the instance, Monitoring, CPUUtilization
 for today 9:30 to 11:00 ET (14:30 to 16:00 UTC).
 
+**Snapshot, Thu Dec 3 during the open (one 5-second reading):** 8 cores, 92%
+busy (`us` 88, `sy` 4, `id` 8), 11 processes ready to run for 8 cores, no
+steal, no disk wait. It's real demand, not the host throttling. By process
+(100% = one core):
+
+| What | Processes | Cores in use |
+|---|---|---|
+| Ingestion engines | 6 (one per symbol) | about 2.9 |
+| API workers | 4 | about 2.1 |
+| Website (`next-server`) | 1 | about 0.8 |
+| Analytics engines | 2 in view | about 0.2 |
+| nginx, journald | several | about 0.1 |
+
+The engines use more CPU than the API at the open, and the box has no room
+left, so the API waits its turn. That is the case the engine-box split was
+written for, provided RDS has headroom (its graph is the last check).
+
+One to watch after a split, not before: the website is a single Node process
+(`ecosystem.config.js`: `instances: 1`). Every member data request passes
+through it, and at about 0.8 of a core it's close to the most one process
+can use. Freed cores won't help it past one core.
+
 ## Result of the 9 AM check (Wed Dec 2, about 12:30 PM ET)
 
 **Our API gets slower for everyone after the open.** Server time per request,
