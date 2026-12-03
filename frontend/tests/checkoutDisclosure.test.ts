@@ -33,6 +33,7 @@ test('every variant fits Stripe\'s limit and names the automatic renewal', () =>
         { kind: 'trial' as const, days: 30 },
         { kind: 'trial_no_card' as const, days: 7 },
         { kind: 'money_back' as const, days: 7 },
+        { kind: 'sale_final' as const, days: 7 },
         { kind: 'none' as const },
       ]) {
         const message = checkoutSubmitMessage({ locale, cadence, protection });
@@ -53,6 +54,25 @@ test('the guarantee states its window and the one-refund limit before payment', 
     });
     assert.match(message, /7/, `${locale} omits the window`);
     assert.match(message, ONE_REFUND[locale], `${locale} omits the one-refund limit`);
+  }
+});
+
+// A sale price is final: no money-back guarantee (Terms of 2026-12-03). Said
+// above the Subscribe button, in every language, so nobody pays a sale price
+// expecting the refund, and never with a refund offer of its own.
+const FINAL: Record<string, RegExp> = {
+  en: /Sale purchases are final: they aren't covered by the 7-day money-back guarantee/,
+  it: /Gli acquisti in offerta sono definitivi: non sono coperti dalla garanzia soddisfatti o rimborsati di 7 giorni/,
+  de: /Käufe zum Angebotspreis sind endgültig: Für sie gilt die 7-Tage-Geld-zurück-Garantie nicht/,
+  es: /Las compras en oferta son definitivas: no están cubiertas por la garantía de devolución de 7 días/,
+  fr: /Les achats à prix promotionnel sont définitifs : ils ne sont pas couverts par la garantie satisfait ou remboursé de 7 jours/,
+};
+
+test('a sale purchase is stated as final, with no guarantee, before payment', () => {
+  for (const locale of LOCALES) {
+    const message = checkoutSubmitMessage({ locale, cadence: 'monthly', protection: { kind: 'sale_final', days: 7 } });
+    assert.match(message, FINAL[locale], `${locale} must say a sale price is final`);
+    assert.doesNotMatch(message, ONE_REFUND[locale], `${locale} must not offer a refund on a sale`);
   }
 });
 

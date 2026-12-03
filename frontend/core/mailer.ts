@@ -4,6 +4,7 @@ import { groupByBucket, type OrphanAlert } from './orphanAlert.ts';
 import { onSitePayUrl } from './payLink.ts';
 import type { DeclineCategory } from './declineReason.ts';
 import type { ChurnAlert } from './cancellationAlert.ts';
+import { NO_REPLY_NEEDED_TAG, THEY_WROTE_PREFIX, replyTriage } from './replyTriage.ts';
 import type { ReturnAngle } from './returnIntent.ts';
 import { regimeSentence, sessionDateLabel, type ComebackLevels, type LatestGrade } from './trialComeback.ts';
 import { resendSendError } from './resendRetry.ts';
@@ -2626,24 +2627,50 @@ export type CancellationEmailOptions = {
 // letter nobody looked at, so a known reason gets a narrower question about that
 // reason instead, and the generic "common ones I hear" list is only for members
 // who skipped the survey.
+//
+// Shared by the cancellation email and the money-back refund email (both reach
+// a member who is leaving), so each question reads right after either one.
 const CANCEL_REASON_QUESTIONS: Record<string, string> = {
   too_complex:
-    'One question, if you have a minute: which part felt like too much\u00a0- the ideas behind the charts, the amount on the screen, or knowing what to do with what you saw? One word back is enough. I read every reply.',
+    'One question, if you have a minute: which part felt like too much\u00a0- the ideas behind the charts, the amount on the screen, or knowing what to do with what you saw? One word back is enough.',
   too_expensive:
-    'One question, if you have a minute: what would ZeroGEX need to cost to be worth it for how you trade? One line back is enough. I read every reply.',
+    'One question, if you have a minute: what would ZeroGEX need to cost to be worth it for how you trade? One line back is enough.',
   missing_features:
-    'One question, if you have a minute: what was missing? Even one line back helps me decide what to build next. I read every reply.',
+    'One question, if you have a minute: what was missing? Even one line back helps me decide what to build next.',
   unused:
-    "One question, if you have a minute: was it timing (not trading much right now), or did ZeroGEX just not fit how you trade? One line back is enough. I read every reply.",
+    "One question, if you have a minute: was it timing (not trading much right now), or did ZeroGEX just not fit how you trade? One line back is enough.",
   switched_service:
-    'One question, if you have a minute: what did you switch to, and what does it do better? One line back helps me a lot. I read every reply.',
+    'One question, if you have a minute: what did you switch to, and what does it do better? One line back helps me a lot.',
   customer_service:
-    "I'm sorry the support side let you down. I answer support myself, so if you reply and tell me what happened, I'll put it right. I read every reply.",
+    "I'm sorry the support side let you down. If you reply and tell me what happened, I'll put it right.",
   low_quality:
-    "One question, if you have a minute: what fell short\u00a0- the data, the levels, or something that didn't work? One line back helps me fix it. I read every reply.",
+    "One question, if you have a minute: what fell short\u00a0- the data, the levels, or something that didn't work? One line back helps me fix it.",
   other:
-    "You picked \"Other\" when you canceled. If you have a minute, what was it? Even one sentence back helps me a lot. I read every reply.",
+    'You picked "Other" as your reason. If you have a minute, what was it? Even one sentence back helps me a lot.',
 };
+
+// Said once in every email to a leaving member, beside its question: ZeroGEX is
+// new and founder-run, which is what makes a one-line answer worth sending.
+// The operator alerts lean on these emails to ask "why" so the founder only
+// writes by hand when the member typed something (core/cancellationAlert.ts).
+const FOUNDER_LINE =
+  "ZeroGEX is new and founder-run, so there's no support team in between: I read every reply myself.";
+
+// A member who typed their reason is thanked for it instead of being asked.
+const COMMENT_THANKS =
+  "Thank you for telling me why in your own words. ZeroGEX is new and founder-run, so it came straight to me, and I read it myself. If there's anything you'd like to add, just reply.";
+
+// The paragraph a leaving member's email asks them with: thanks for a typed
+// reason, else the picked reason's question, with the founder line. Null when
+// they gave no reason at all; each email has its own open ask for that.
+function leavingAsk(feedback: string | null, commentGiven: boolean): string | null {
+  if (commentGiven) return COMMENT_THANKS;
+  if (!feedback || feedback === 'none') return null;
+  const question =
+    CANCEL_REASON_QUESTIONS[feedback] ??
+    'If you have a minute, tell me a bit more about what made you leave. Even one sentence back helps me a lot.';
+  return `${question} ${FOUNDER_LINE}`;
+}
 
 export function buildCancellationEmail(opts: CancellationEmailOptions): {
   subject: string;
@@ -2659,12 +2686,7 @@ export function buildCancellationEmail(opts: CancellationEmailOptions): {
     : 'Sorry to see you go - mind sharing why?';
   // In their own words beats any question we could ask; a picked reason gets
   // its own question; nothing at all gets the open ask and the list.
-  const reasonQuestion = commentGiven
-    ? "Thank you for telling me why in your own words. I read it myself, and if there's anything you'd like to add, just reply\u00a0- I read every reply."
-    : reasonGiven
-      ? (CANCEL_REASON_QUESTIONS[feedback] ??
-        'If you have a minute, tell me a bit more about what made you leave. Even one sentence back helps me a lot. I read every reply.')
-      : null;
+  const reasonQuestion = leavingAsk(reasonGiven ? feedback : null, commentGiven);
   const periodEndDate = opts.periodEndIso
     ? formatTrialEndDate(opts.periodEndIso)
     : 'the end of your current billing period';
@@ -2768,7 +2790,7 @@ export function buildCancellationEmail(opts: CancellationEmailOptions): {
     ...(reasonQuestion
       ? [reasonQuestion, '']
       : [
-          "If you have a minute, I'd love to know what made you cancel. Even one sentence back on this email helps me a lot\u00a0- I read every reply. Common ones I hear:",
+          "If you have a minute, I'd love to know what made you cancel. Even one sentence back on this email helps me a lot. Common ones I hear:",
           '',
           "  - The data wasn't what I expected",
           '  - Price is too high for how I trade',
@@ -2776,7 +2798,7 @@ export function buildCancellationEmail(opts: CancellationEmailOptions): {
           '  - Something specific was missing or broken',
           '  - Just trying it out for a stretch',
           '',
-          "Whatever the reason, I'd genuinely like to hear it.",
+          `Whatever the reason, I'd genuinely like to hear it. ${FOUNDER_LINE}`,
           '',
         ]),
     'Either way\u00a0- thanks for giving ZeroGEX a shot. If you ever come back, your account will be here waiting.',
@@ -2803,7 +2825,7 @@ export function buildCancellationEmail(opts: CancellationEmailOptions): {
         : ''}
       ${reasonQuestion
         ? `<p>${escapeHtml(reasonQuestion)}</p>`
-        : `<p>If you have a minute, I'd love to know what made you cancel. Even one sentence back on this email helps me a lot\u00a0- I read every reply. Common ones I hear:</p>
+        : `<p>If you have a minute, I'd love to know what made you cancel. Even one sentence back on this email helps me a lot. Common ones I hear:</p>
       <ul style="padding-left: 20px; margin: 12px 0;">
         <li>The data wasn't what I expected</li>
         <li>Price is too high for how I trade</li>
@@ -2811,7 +2833,7 @@ export function buildCancellationEmail(opts: CancellationEmailOptions): {
         <li>Something specific was missing or broken</li>
         <li>Just trying it out for a stretch</li>
       </ul>
-      <p>Whatever the reason, I'd genuinely like to hear it.</p>`}
+      <p>Whatever the reason, I'd genuinely like to hear it. ${escapeHtml(FOUNDER_LINE)}</p>`}
       <p>Either way\u00a0- thanks for giving ZeroGEX a shot. If you ever come back, your account will be here waiting.</p>
       <p>Best,<br>Michael<br>Founder, ZeroGEX</p>
     </div>
@@ -3348,9 +3370,7 @@ export function buildCancellationAlertEmail(alert: ChurnAlert): {
     '',
     `Admin dashboard: ${adminUrl}`,
     '',
-    alert.hasSignal
-      ? 'Reply to them from your own inbox — a founder reply beats any automated flow.'
-      : 'No reason captured. Worth a short "what made you leave?" note; those replies are how the survey gets better.',
+    alert.replyNote,
   ].join('\n');
 
   // The comment gets a pull-quote because it is the highest-value string in the
@@ -3389,11 +3409,9 @@ export function buildCancellationAlertEmail(alert: ChurnAlert): {
       <table style="border-collapse: collapse; width: 100%;">${factsHtml}</table>
       <h2 style="font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; color: #777; margin: 22px 0 8px;">Next</h2>
       ${commandsHtml}
-      <p style="margin: 18px 0 0; font-size: 13px; color: #444;">${
-        alert.hasSignal
-          ? 'Reply from your own inbox &mdash; a founder reply beats any automated flow.'
-          : 'No reason captured. Worth a short &ldquo;what made you leave?&rdquo; note; those replies are how the survey gets better.'
-      }</p>
+      <p style="margin: 18px 0 0; font-size: 13px; ${
+        alert.noReplyNeeded ? 'color: #444;' : 'color: #1a1a1a; font-weight: 600;'
+      }">${escapeHtml(alert.replyNote)}</p>
       <p style="margin: 20px 0 0; font-size: 12px; color: #999; border-top: 1px solid #eee; padding-top: 12px;">
         <a href="${escapeHtml(adminUrl)}" style="color: #999;">Admin dashboard</a>
         &middot; sent by <code style="font-size: 11.5px;">make cancellation-alerts</code>
@@ -4545,12 +4563,18 @@ export type MoneyBackRefundEmailOptions = {
   planLabel: string;
   cardBrand?: string | null;
   cardLast4?: string | null;
+  // The reason they picked when asking for the refund (a Stripe feedback enum
+  // value), and anything they typed. They decide the email's closing question.
+  feedback?: string | null;
+  comment?: string | null;
 };
 
 // Confirmation to the member that the guarantee was honored: how much, to
 // which card, that the plan is canceled and access has ended, and — because
 // the guarantee is once per customer — that a future subscription is paid
-// without it. Deliberately no pitch to stay: they asked to leave.
+// without it. Deliberately no pitch to stay: they asked to leave. It closes on
+// the same question their reason gets in the cancellation email (leavingAsk),
+// so nobody has to write to them by hand unless they typed something.
 export function buildMoneyBackRefundEmail(opts: MoneyBackRefundEmailOptions): {
   subject: string;
   text: string;
@@ -4562,7 +4586,9 @@ export function buildMoneyBackRefundEmail(opts: MoneyBackRefundEmailOptions): {
   const refundLine = `We've refunded ${opts.amountFormatted} to ${card} under our 7-day money-back guarantee. Depending on your bank it usually appears within 5-10 business days.`;
   const cancelLine = `Your ${opts.planLabel} subscription has been canceled and your paid access has ended. Nothing further will be charged.`;
   const onceLine = "The guarantee is one refund per customer, so if you subscribe again in the future that plan won't include it. You're always welcome back, and the free public pages stay open to you in the meantime.";
-  const askLine = "If you have a minute, I'd genuinely like to know what didn't work for you\u00a0- just reply to this email. I read every message myself.";
+  const askLine =
+    leavingAsk(opts.feedback?.trim() || null, Boolean(opts.comment?.trim())) ??
+    `If you have a minute, I'd genuinely like to know what didn't work for you\u00a0- just reply to this email. ${FOUNDER_LINE}`;
 
   const text = [
     'Hello,',
@@ -4613,6 +4639,9 @@ export type MoneyBackOperatorAlert = {
   source: 'self_serve' | 'operator';
   reason: string | null;
   comment: string | null;
+  // Whether their refund confirmation (which asks why they left) reached them.
+  // Only then does the alert say no reply is needed. Absent = not known.
+  memberEmailed?: boolean;
   // Plain-language lines describing anything that still needs doing.
   problems: string[];
   subscriptionId: string;
@@ -4628,10 +4657,25 @@ export function buildMoneyBackOperatorAlertEmail(alert: MoneyBackOperatorAlert):
   text: string;
   html: string;
 } {
+  // Whether the founder has to write by hand (core/replyTriage.ts): the subject
+  // says so too, "they wrote:" before a typed note and "no reply needed" after
+  // a refund whose confirmation already asked why.
+  const triage = replyTriage({
+    comment: alert.comment,
+    feedback: alert.reason,
+    memberAsked: alert.memberEmailed === true,
+    emailName: 'refund',
+  });
+  const typed = alert.comment?.trim() ?? '';
+  const subjectTag = typed
+    ? ` — ${THEY_WROTE_PREFIX}${typed.length <= 60 ? typed : `${typed.slice(0, 59)}…`}`
+    : triage.noReplyNeeded
+      ? NO_REPLY_NEEDED_TAG
+      : '';
   const subject =
     alert.kind === 'attention'
       ? `[ZeroGEX] ACTION NEEDED — money-back refund for ${alert.email}`
-      : `[ZeroGEX] Money-back refund issued — ${alert.email} (${alert.amountFormatted})`;
+      : `[ZeroGEX] Money-back refund issued — ${alert.email} (${alert.amountFormatted})${subjectTag}`;
   const facts = [
     `Member:        ${alert.email}`,
     `Plan:          ${alert.planLabel}`,
@@ -4646,6 +4690,7 @@ export function buildMoneyBackOperatorAlertEmail(alert: MoneyBackOperatorAlert):
     alert.kind === 'attention'
       ? 'A money-back refund did not complete cleanly and needs a human:'
       : 'A member used the 7-day money-back guarantee.',
+    triage.note,
     '',
     ...(alert.problems.length ? ['NEEDS DOING', ...alert.problems.map((p) => `  • ${p}`), ''] : []),
     ...facts,

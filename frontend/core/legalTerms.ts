@@ -11,9 +11,14 @@
 //
 // When the terms are materially revised, bump BOTH constants in the same
 // commit. Existing rows keep the older date, which is correct — they accepted
-// the older text.
-export const TERMS_VERSION = '2026-04-25';
-export const TERMS_EFFECTIVE_DATE_LABEL = 'April 25, 2026';
+// the older text. Every member then re-accepts once, and one who accepted an
+// older version is told what changed: update 'termsGate.bodyUpdated' in the
+// five dictionaries (core/i18n/dictionaries) to describe the new revision.
+//
+// 2026-12-03: purchases made at a sale price are excluded from the money-back
+// guarantee (checkout no longer covers them; see app/api/billing/checkout).
+export const TERMS_VERSION = '2026-12-03';
+export const TERMS_EFFECTIVE_DATE_LABEL = 'December 3, 2026';
 
 // The acceptance gate, in one place so the route and registerUser can't drift
 // into disagreeing about what counts. Takes `unknown` deliberately: the value

@@ -160,9 +160,10 @@ export const dict: PageDictionary = {
     saleHighlight: 'Black Friday',
     heroTrialSubtitleSale:
       'Take {pct}% off your first year by paying today, or start your {days}-day free trial of Basic.',
+    saleFinalNote: 'Sale price is final: no {days}-day money-back guarantee.',
     salePolicyLabel: 'Black Friday sale.',
     salePolicyBody:
-      'Through {deadline} (New York time), first-time subscribers who pay when they subscribe get {pct}% off every payment in their first year, on any plan: 12 monthly payments, 4 quarterly payments, or the first annual payment. A sale purchase is covered by the 7-day money-back guarantee, Basic monthly included. The sale price can’t be combined with a free trial or any other discount, and after the first year the plan renews at the regular price.',
+      'Through {deadline} (New York time), first-time subscribers who pay when they subscribe get {pct}% off every payment in their first year, on any plan: 12 monthly payments, 4 quarterly payments, or the first annual payment. Sale purchases are final: they aren’t covered by the 7-day money-back guarantee. The sale price can’t be combined with a free trial or any other discount, and after the first year the plan renews at the regular price.',
     cadenceMonthly: 'monthly',
     cadenceQuarterly: 'quarterly',
     cadenceAnnual: 'annual',
@@ -331,9 +332,10 @@ export const dict: PageDictionary = {
     saleHighlight: 'Black Friday',
     heroTrialSubtitleSale:
       'Ottieni il {pct}% di sconto sul primo anno pagando oggi, oppure inizia la prova gratuita di {days} giorni di Basic.',
+    saleFinalNote: 'Il prezzo in offerta è definitivo: nessuna garanzia soddisfatti o rimborsati di {days} giorni.',
     salePolicyLabel: 'Offerta Black Friday.',
     salePolicyBody:
-      "Fino a {deadline} (ora di New York), chi si abbona per la prima volta e paga al momento dell'abbonamento ottiene il {pct}% di sconto su ogni pagamento del primo anno, su qualsiasi piano: 12 pagamenti mensili, 4 pagamenti trimestrali o il primo pagamento annuale. Un acquisto in offerta è coperto dalla garanzia soddisfatti o rimborsati di 7 giorni, anche su Basic mensile. Il prezzo in offerta non è cumulabile con una prova gratuita né con altri sconti, e dopo il primo anno il piano si rinnova al prezzo normale.",
+      "Fino a {deadline} (ora di New York), chi si abbona per la prima volta e paga al momento dell'abbonamento ottiene il {pct}% di sconto su ogni pagamento del primo anno, su qualsiasi piano: 12 pagamenti mensili, 4 pagamenti trimestrali o il primo pagamento annuale. Gli acquisti in offerta sono definitivi: non sono coperti dalla garanzia soddisfatti o rimborsati di 7 giorni. Il prezzo in offerta non è cumulabile con una prova gratuita né con altri sconti, e dopo il primo anno il piano si rinnova al prezzo normale.",
     cadenceMonthly: 'mensile',
     cadenceQuarterly: 'trimestrale',
     cadenceAnnual: 'annuale',
@@ -503,9 +505,10 @@ export const dict: PageDictionary = {
     saleHighlight: 'Black Friday',
     heroTrialSubtitleSale:
       'Spare {pct} % auf dein erstes Jahr, wenn du heute bezahlst, oder starte deine {days}-tägige kostenlose Testphase von Basic.',
+    saleFinalNote: 'Der Angebotspreis ist endgültig: keine {days}-Tage-Geld-zurück-Garantie.',
     salePolicyLabel: 'Black-Friday-Angebot.',
     salePolicyBody:
-      'Bis einschließlich {deadline} (New Yorker Zeit) erhalten Erstabonnenten, die beim Abschluss bezahlen, {pct} % Rabatt auf jede Zahlung in ihrem ersten Jahr, für jeden Plan: 12 Monatszahlungen, 4 Quartalszahlungen oder die erste Jahreszahlung. Ein Kauf zum Angebotspreis ist durch die 7-Tage-Geld-zurück-Garantie abgedeckt, auch bei Basic monatlich. Der Angebotspreis ist nicht mit einer kostenlosen Testphase oder anderen Rabatten kombinierbar, und nach dem ersten Jahr verlängert sich der Plan zum regulären Preis.',
+      'Bis einschließlich {deadline} (New Yorker Zeit) erhalten Erstabonnenten, die beim Abschluss bezahlen, {pct} % Rabatt auf jede Zahlung in ihrem ersten Jahr, für jeden Plan: 12 Monatszahlungen, 4 Quartalszahlungen oder die erste Jahreszahlung. Käufe zum Angebotspreis sind endgültig: Für sie gilt die 7-Tage-Geld-zurück-Garantie nicht. Der Angebotspreis ist nicht mit einer kostenlosen Testphase oder anderen Rabatten kombinierbar, und nach dem ersten Jahr verlängert sich der Plan zum regulären Preis.',
     cadenceMonthly: 'monatlich',
     cadenceQuarterly: 'vierteljährlich',
     cadenceAnnual: 'jährlich',
@@ -672,9 +675,10 @@ export const dict: PageDictionary = {
     saleHighlight: 'Black Friday',
     heroTrialSubtitleSale:
       'Obtén un {pct} % de descuento en tu primer año pagando hoy, o empieza tu prueba gratuita de {days} días de Basic.',
+    saleFinalNote: 'El precio de oferta es definitivo: sin garantía de devolución de {days} días.',
     salePolicyLabel: 'Oferta Black Friday.',
     salePolicyBody:
-      'Hasta el {deadline} (hora de Nueva York), quienes se suscriben por primera vez y pagan al suscribirse obtienen un {pct} % de descuento en cada pago de su primer año, en cualquier plan: 12 pagos mensuales, 4 pagos trimestrales o el primer pago anual. Una compra en oferta está cubierta por la garantía de devolución de 7 días, incluido Basic mensual. El precio de oferta no se puede combinar con una prueba gratuita ni con otros descuentos, y después del primer año el plan se renueva al precio normal.',
+      'Hasta el {deadline} (hora de Nueva York), quienes se suscriben por primera vez y pagan al suscribirse obtienen un {pct} % de descuento en cada pago de su primer año, en cualquier plan: 12 pagos mensuales, 4 pagos trimestrales o el primer pago anual. Las compras en oferta son definitivas: no están cubiertas por la garantía de devolución de 7 días. El precio de oferta no se puede combinar con una prueba gratuita ni con otros descuentos, y después del primer año el plan se renueva al precio normal.',
     cadenceMonthly: 'mensual',
     cadenceQuarterly: 'trimestral',
     cadenceAnnual: 'anual',
@@ -843,9 +847,10 @@ export const dict: PageDictionary = {
     saleHighlight: 'Black Friday',
     heroTrialSubtitleSale:
       'Profitez de {pct} % de réduction sur votre première année en payant aujourd’hui, ou démarrez votre essai gratuit de {days} jours de Basic.',
+    saleFinalNote: 'Le prix de l’offre est définitif : pas de garantie satisfait ou remboursé de {days} jours.',
     salePolicyLabel: 'Offre Black Friday.',
     salePolicyBody:
-      'Jusqu’au {deadline} inclus (heure de New York), les personnes qui s’abonnent pour la première fois et paient à l’abonnement bénéficient de {pct} % de réduction sur chaque paiement de leur première année, sur toutes les offres : 12 paiements mensuels, 4 paiements trimestriels ou le premier paiement annuel. Un achat au prix de l’offre est couvert par la garantie satisfait ou remboursé de 7 jours, y compris Basic mensuel. Le prix de l’offre n’est pas cumulable avec un essai gratuit ni avec une autre réduction, et après la première année l’offre se renouvelle au prix normal.',
+      'Jusqu’au {deadline} inclus (heure de New York), les personnes qui s’abonnent pour la première fois et paient à l’abonnement bénéficient de {pct} % de réduction sur chaque paiement de leur première année, sur toutes les offres : 12 paiements mensuels, 4 paiements trimestriels ou le premier paiement annuel. Les achats au prix de l’offre sont définitifs : ils ne sont pas couverts par la garantie satisfait ou remboursé de 7 jours. Le prix de l’offre n’est pas cumulable avec un essai gratuit ni avec une autre réduction, et après la première année l’offre se renouvelle au prix normal.',
     cadenceMonthly: 'mensuel',
     cadenceQuarterly: 'trimestriel',
     cadenceAnnual: 'annuel',

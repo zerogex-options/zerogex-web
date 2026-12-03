@@ -142,6 +142,8 @@ export const en = {
   'termsGate.eyebrow': 'Terms of Service',
   'termsGate.title': 'Please accept our Terms to continue',
   'termsGate.body': 'Your account has no recorded acceptance of our Terms of Service and Privacy Policy. Please review and accept them to carry on using ZeroGEX.',
+  'termsGate.titleUpdated': 'We\'ve updated our Terms',
+  'termsGate.bodyUpdated': 'We\'ve updated our Terms of Service: purchases made at a sale price are now final, with no money-back guarantee. Nothing else about your plan changes. Please review and accept them to carry on using ZeroGEX.',
   'termsGate.submit': 'Accept and continue',
   'termsGate.submitting': 'Recording…',
   'termsGate.error': 'Could not record your acceptance. Please try again.',

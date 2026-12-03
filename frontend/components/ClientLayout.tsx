@@ -187,6 +187,7 @@ export default function ClientLayout({
 
   const termsModal = shouldShowTerms ? (
     <TermsAcceptanceModal
+      previousVersion={authSession?.user?.termsVersionAccepted ?? null}
       onAccepted={() => {
         setTermsAcceptedLocally(true);
         void refreshAuth();
