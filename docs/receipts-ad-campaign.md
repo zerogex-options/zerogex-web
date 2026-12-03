@@ -9,12 +9,15 @@ December 2026 test, January 2027 scale-up. Images are in
 - **The idea.** Anyone can post a winning screenshot. ZeroGEX posts its grades.
   Every morning it commits to the day's SPX range, at 4 PM it grades it, and
   the misses stay on the site. The line: **"No screenshots. Receipts."**
-- **Where.** X, which is already set up and approved, and Reddit, which is new.
-  Google Search waits (section 3).
+- **Where.** X, which is already set up and approved, plus Reddit and Google
+  Search, which are new (section 3).
 - **When.** A two-week test, Monday December 7 to Friday December 18. Everything
   off over the holidays. The winners run from Monday January 4.
-- **Cost.** About $600 for the test: $25 a day on each channel. In January,
-  spend grows only while a paying member costs under $120.
+- **Cost.** About $900 for the test: $25 a day on each of the three channels.
+  In January, spend grows only while a paying member costs under $120.
+- **NVDA and MSFT.** The two stocks added in November get their own Google ad
+  groups and appear on the `map` and `offer` images. The `receipts` and `walls`
+  ads stay index-only (section 3).
 - **The offer doesn't change.** Ads send people to the free levels page, and the
   7-day Basic trial with a card on file does the converting. The no-card trial
   brought in fewer paying members in November (`no-card-trial-runbook.md`).
@@ -48,9 +51,14 @@ the claims that get financial ads rejected.
 The free SPX levels page is the right landing page: it already shows the
 track-record line, today's levels, the trial button and the daily-email signup.
 
+The forecast and the signals run on the six index products only (SPX, SPY,
+QQQ, NDX, ES, NQ). NVDA and MSFT have levels and flow but no forecast, so their
+ads sell the free levels, not the receipts.
+
 ## 2. The ads
 
 Four new images, each in three sizes, plus the July hero as the control to beat.
+Google Search runs text ads only (section 8).
 
 | Ad | Job | Headline | Click goes to | Runs on |
 |---|---|---|---|---|
@@ -112,20 +120,55 @@ does not hold or manage money, and does not give personalized advice."*
   answer them the same day; an unanswered question under a "we're transparent"
   post does more harm than no post.
 
-### Google Search: not yet
+### Google Search (new)
 
-Google announced in October that its financial-services advertiser
-verification comes to the US in early 2027. The US list of covered businesses
-isn't published yet, and in the countries where it already runs, "brokerages
-and day trading" is one of the categories. Building a search campaign now risks
-having to stop it within weeks. Look again once Google publishes the US list.
-Organic search already brings in Google traffic.
+A small test is worth running now, and it ends before Google's new rules for
+financial advertisers reach the US. People who search "nvda gex" or "spx gamma
+levels" want exactly this, and the NVDA and MSFT pages are still climbing in
+organic search.
+
+- **The risk.** Google announced on October 20 that from early 2027 it will ask
+  US advertisers of certain financial services to prove they're licensed. It
+  hasn't published which businesses that covers; where the check already runs,
+  "brokerages and day trading" is one of the categories. If it covers analytics
+  software, these ads stop then, because ZeroGEX holds no financial license to
+  show. Google may also reject the ads under its trading rules. A rejection
+  costs nothing, and the test is over by December 18 either way.
+- **Campaign.** Search network only (turn off Display and Search Partners),
+  United States, English. $25 a day, December 7 to 18. Bidding: Maximize
+  clicks, with a maximum cost-per-click limit of $2. No Google tag is needed:
+  the links in section 6 credit signups to `google`.
+
+Three ad groups, one responsive search ad each (copy in section 8):
+
+| Ad group | Keywords (phrase match) | Click goes to |
+|---|---|---|
+| SPX | spx gamma levels, spx gex, spx gamma exposure, 0dte gamma levels, gamma exposure chart, gex levels | `/spx-gamma-levels` |
+| NVDA | nvda gex, nvda gamma exposure, nvda gamma levels, nvidia gamma exposure, nvda call wall | `/nvda-gamma-levels` |
+| MSFT | msft gex, msft gamma exposure, msft gamma levels, microsoft gamma exposure | `/msft-gamma-levels` |
+
+- **Negative keywords** (campaign level): zerogex, "zero gex", squeeze,
+  definition, meaning. About 80% of organic search clicks are already name
+  searches (`seo/2026-11-28-volland-unusual-whales-comparisons.md`), and
+  "gamma squeeze" or definition searches are mostly people learning.
+- **ES and NQ stay out.** `/nq-gamma-levels` is already the site's
+  second-biggest source of search clicks, and Reddit group B covers futures
+  traders.
+
+### NVDA and MSFT
+
+They get their own Google ad groups and now appear on the `map` and `offer`
+images. There's no stock-only image ad on X or Reddit in December; if the
+Google stock ad groups bring in paying members, make one for January. The
+`receipts` and `walls` ads stay index-only: no forecast or signal model runs on
+a stock (`frontend/content/help/platform/data-coverage.md`), and the wall study
+covered SPY, SPX, QQQ and NDX only.
 
 ## 4. Calendar
 
 | When | What |
 |---|---|
-| Fri Dec 4 to Sun Dec 6 | Set up Reddit, upload the ads, swap the X ads (about 2 hours). Section 10. |
+| Fri Dec 4 to Sun Dec 6 | Set up Reddit and Google, upload the ads, swap the X ads (about 3 hours). Section 10. |
 | Mon Dec 7 to Fri Dec 18 | The test. Leave it alone apart from the mid-test check. Dec 18 is the quarterly options expiration, a day GEX traders watch closely, so keep everything on through it. |
 | Mon Dec 14 | Mid-test check (section 7). |
 | Fri Dec 18, after the close | Pause everything. |
@@ -135,9 +178,10 @@ Organic search already brings in Google traffic.
 
 ## 5. Budget
 
-- **Test:** $25 a day on X and $25 a day on Reddit, so about $600 for the twelve
-  days. If July ads are still running on X, replace them with these rather than
-  adding budget on top.
+- **Test:** $25 a day each on X, Reddit and Google, so about $900 for the
+  twelve days. Google may spend less: these searches are few. If July ads are
+  still running on X, replace them with these rather than adding budget on
+  top.
 - **January:** start at $50 a day behind the winning channel and ads. Raise it
   20 to 30% every three or four days while a paying member costs under $120.
   Stop raising the first time it doesn't.
@@ -154,7 +198,8 @@ becomes reliable in January.
 
 Use these exactly. `utm_source` is what the admin "Conversion by Source" table
 and your signup records group by: `x` for X (a `twitter` tag is folded into it
-anyway) and `reddit` for Reddit. The other tags label the ad in PostHog.
+anyway), `reddit` for Reddit and `google` for Google. The other tags label the
+ad in PostHog.
 
 **X**
 
@@ -178,8 +223,16 @@ anyway) and `reddit` for Reddit. The other tags label the ad in PostHog.
 | `map` (B) | `https://zerogex.io/es-gamma-levels?utm_source=reddit&utm_medium=paid&utm_campaign=receipts&utm_content=map_es` |
 | `receipts` (B) | `https://zerogex.io/es-gamma-levels?utm_source=reddit&utm_medium=paid&utm_campaign=receipts&utm_content=receipts_es` |
 
+**Google** (each ad group's final URL)
+
+| Ad group | Link |
+|---|---|
+| SPX | `https://zerogex.io/spx-gamma-levels?utm_source=google&utm_medium=paid&utm_campaign=receipts&utm_content=spx` |
+| NVDA | `https://zerogex.io/nvda-gamma-levels?utm_source=google&utm_medium=paid&utm_campaign=receipts&utm_content=nvda` |
+| MSFT | `https://zerogex.io/msft-gamma-levels?utm_source=google&utm_medium=paid&utm_campaign=receipts&utm_content=msft` |
+
 Attribution is first touch: someone who first arrives from X and later from
-Reddit counts as X.
+Reddit or Google counts as X.
 
 ## 7. How to read it
 
@@ -206,7 +259,7 @@ Divide each channel's spend (from its ads manager) by its row:
 
 | When | Measure | Good | Act |
 |---|---|---|---|
-| Mon Dec 14 | spend ÷ (in_trial + paying) = cost per trial | under $36 | over $75 with $150 or more spent: halve that channel's budget and keep only its best ad |
+| Mon Dec 14 | spend ÷ (in_trial + paying) = cost per trial | under $36 | over $75 with $150 or more spent: halve that channel's budget and keep only its best ad. A channel under $150 keeps running. |
 | Mon Dec 28 | spend ÷ paying = cost per paying member | under $120: scale it in January | $120 to $240: run it again at test budget for two weeks in January. Over $240, or none paying: stop it |
 
 $36 is $120 times 0.30: in October and November, about 3 in 10 card-first
@@ -252,7 +305,7 @@ Card headline: `How often do gamma walls actually break?`
 Card headline: `Today's gamma flip and walls, free`
 
 **X-4 · `offer` · CONVERT**
-> Live dealer gamma for $SPX $SPY $QQQ $NDX, ES and NQ, refreshed every second.
+> Live dealer gamma for $SPX $SPY $QQQ $NDX, ES, NQ, $NVDA and $MSFT.
 >
 > $39 a month, and the first 7 days are free on Basic monthly. Card on file, nothing charged for 7 days, cancel from your account page.
 
@@ -271,7 +324,7 @@ claims corrected)
 >
 > Call walls, put walls and the gamma flip for $SPX $SPY $QQQ $NDX.
 >
-> Today's levels are free on a 15-minute delay. Live, every second, from $39/mo.
+> Today's levels are free on a 15-minute delay. Live from $39/mo.
 
 Card headline: `Free daily gamma levels: SPX, SPY, QQQ, NDX`
 
@@ -299,12 +352,77 @@ Title: `I built a GEX tool and grade its forecast in public every day. Here's th
 >
 > I also measured how often gamma walls actually break, across 737 tests. Almost nothing I expected to predict a break did; the index mattered more than anything else. The write-up includes the parts that didn't work: zerogex.io/education/how-often-do-gamma-walls-break
 >
-> Today's levels are free on a 15-minute delay, no signup. The live version is $39 a month, with a 7-day free trial on Basic monthly.
+> Today's levels for SPX, SPY, QQQ, NDX, ES, NQ, NVDA and MSFT are free on a 15-minute delay, no signup. The live version is $39 a month, with a 7-day free trial on Basic monthly.
 >
 > Questions welcome. I'll answer them here.
 
 If your Reddit account doesn't offer the text format, use the title as the
 headline of the `receipts` image ad instead.
+
+### Google Search
+
+One responsive search ad per ad group. Google mixes the headlines (30
+characters at most) and descriptions (90 at most) itself; pin nothing. Display
+path: `zerogex.io/SPX/Gamma-Levels`, with NVDA or MSFT in place of SPX.
+
+**SPX ad group.** Headlines:
+
+- SPX Gamma Levels, Free
+- Free Daily SPX GEX Levels
+- Gamma Flip and Call/Put Walls
+- See Where Dealer Hedging Flips
+- No Signup for Free Levels
+- SPX Forecast Graded at 4 PM
+- Our Misses Stay Published
+- No Screenshots. Receipts.
+- Live Levels From $39/mo
+- 7-Day Free Trial on Basic
+- SPX, SPY, QQQ, NDX, ES and NQ
+
+Descriptions:
+
+- Today's SPX gamma flip, call wall and put wall. Free, 15 minutes behind, no signup.
+- We post the SPX range before the open and grade it at 4 PM. The misses stay on the site.
+- Live levels on 8 symbols, NVDA and MSFT included, from $39/mo. Trial on Basic monthly.
+- Dealer positioning is modeled from the options chain. Not investment advice.
+
+**NVDA ad group.** Headlines:
+
+- NVDA Gamma Levels, Free
+- NVDA GEX: Flip and Walls
+- NVIDIA Dealer Gamma Today
+- Free NVDA Call and Put Walls
+- No Signup for Free Levels
+- Live NVDA Levels From $39/mo
+- 7-Day Free Trial on Basic
+- Plus SPX, SPY, QQQ and NDX
+
+Descriptions:
+
+- Today's NVDA gamma flip, call wall and put wall. Free, 15 minutes behind, no signup.
+- Live on Basic with SPX, SPY, QQQ, NDX, ES, NQ and MSFT. 7-day free trial on Basic monthly.
+- Dealer positioning is modeled from NVDA's options chain. Not investment advice.
+
+**MSFT ad group.** Headlines:
+
+- MSFT Gamma Levels, Free
+- MSFT GEX: Flip and Walls
+- Microsoft Dealer Gamma Today
+- Free MSFT Call and Put Walls
+- No Signup for Free Levels
+- Live MSFT Levels From $39/mo
+- 7-Day Free Trial on Basic
+- Plus SPX, SPY, QQQ and NDX
+
+Descriptions:
+
+- Today's MSFT gamma flip, call wall and put wall. Free, 15 minutes behind, no signup.
+- Live on Basic with SPX, SPY, QQQ, NDX, ES, NQ and NVDA. 7-day free trial on Basic monthly.
+- Dealer positioning is modeled from MSFT's options chain. Not investment advice.
+
+The stock pages show the stock's levels first, then the six index products;
+they don't show each other, which is why the stock ads say "Plus SPX, SPY, QQQ
+and NDX" and name the other stock only as part of the paid plan.
 
 ## 9. Rules for anything you write later
 
@@ -312,10 +430,14 @@ headline of the `receipts` image ad instead.
   the options chain, never a direction call. All true every day.
 - **Don't quote a hit rate in an ad.** It changes daily, and the track-record page
   explains it with its caveats. Point to it instead.
-- **Free means delayed.** The free pages are 15 minutes behind. "Live" and "every
-  second" belong only to the paid plans.
+- **Free means delayed.** The free pages are 15 minutes behind; "live" belongs
+  only to the paid plans. "Every second" is true of prices only: the flip and
+  walls are recomputed about once a minute
+  (`frontend/content/help/platform/data-coverage.md`).
 - **Wall figures:** only the study's four, with "within an hour" and the dates
   (late June to early September 2026).
+- **NVDA and MSFT:** levels and flow only. No forecast, no signals and no place
+  in the wall study, so never imply a graded record on a stock.
 - **Price:** Basic $39 a month, Pro $59. Only Basic monthly has the 7-day trial,
   with a card on file. Every other plan is paid up front under the 7-day
   money-back guarantee, except a purchase at a sale price: since the Terms of
@@ -324,7 +446,8 @@ headline of the `receipts` image ad instead.
 - **Folds of Honor:** "3% of every subscription goes to Folds of Honor", as on
   `/giving`.
 - **No** win rates, no "signals that make money", no customer quotes, and no
-  competitor names in the ads. The comparison pages make the price case.
+  competitor names in the ads or the Google keywords. The comparison pages make
+  the price case.
 
 ## 10. Launch checklist
 
@@ -336,10 +459,17 @@ headline of the `receipts` image ad instead.
    campaign and ad groups from section 3, paste the headlines from section 8 and
    the links from section 6, schedule it to start Monday December 7 and end
    Friday December 18, and submit by Friday December 4.
-3. **Check the links.** Open one X link and one Reddit link in a private window.
-   Each should load the right page; a few minutes later the admin "Conversion by
-   Source" table shows a visit under `x` or `reddit`.
-4. **Calendar reminders:** Mon Dec 14 (mid-test check), Fri Dec 18 after the close
+3. **Google Ads.** Create the account at ads.google.com and switch to Expert
+   Mode rather than the Smart campaign it suggests. Add billing, and complete
+   advertiser verification if Google asks. Build the campaign and the three ad
+   groups from section 3, paste the ads from section 8 with the links from
+   section 6, and set the end date to Friday December 18. If Reddit or Google
+   approval runs past Monday, start the others on time and add the late one
+   when it clears.
+4. **Check the links.** Open one X, one Reddit and one Google link in a private
+   window. Each should load the right page; a few minutes later the admin
+   "Conversion by Source" table shows a visit under `x`, `reddit` or `google`.
+5. **Calendar reminders:** Mon Dec 14 (mid-test check), Fri Dec 18 after the close
    (pause everything), Mon Dec 28 (read the test), Mon Jan 4 (relaunch the
    winners).
 

@@ -15,13 +15,12 @@ Every image comes in three sizes. Upload the size the placement asks for:
 |---|---|---|
 | `receipts-*` | No screenshots. Receipts. We post the SPX range every morning, grade it at 4 PM, and the misses stay up. | `/spx-gamma-levels` |
 | `walls-*` | We tested 737 gamma walls. Flip side, wall size and time of day didn't predict a break; the index did. SPY 31%, SPX 31%, QQQ 50%, NDX 47%. | `/education/how-often-do-gamma-walls-break` |
-| `map-*` | See where dealer hedging flips. The live gamma chart with the flip and both walls labeled. | `/spx-gamma-levels` (`/es-gamma-levels` for futures traders) |
-| `offer-*` | Live dealer gamma, $39/mo. A receipt: $0.00 due today, $39/mo after 7 days. | `/pricing` |
+| `map-*` | See where dealer hedging flips. The live gamma chart with the flip and both walls labeled, and the eight symbols with free levels pages. | `/spx-gamma-levels` (`/es-gamma-levels` for futures traders) |
+| `offer-*` | Live dealer gamma, $39/mo, with live levels on all eight symbols. A receipt: $0.00 due today, $39/mo after 7 days. | `/pricing` |
 
 ## Where the numbers come from
 
-Nothing on these images is made up, and two of them carry numbers that can go
-out of date:
+Nothing on these images is made up, and some of it can go out of date:
 
 - **Wall figures** (`walls-*`): the 60-minute column of the table in
   `frontend/content/articles/how-often-do-gamma-walls-break.md` (SPY 31.1%,
@@ -30,6 +29,11 @@ out of date:
 - **Price and trial** (`offer-*`): Basic monthly at $39 with the 7-day trial,
   from `frontend/core/billingPlans.ts`. If the price or the trial changes,
   stop running this ad until it is re-rendered.
+- **Symbols** (`map-*`, `offer-*`): the eight in `frontend/core/symbols.ts`
+  (`SYMBOLS`): SPX, SPY, QQQ, NDX, ES, NQ, NVDA and MSFT. If one is added or
+  dropped, update both ads in `generator.html` and re-render. The offer ad
+  says "live levels", not "every second": the flip and walls are recomputed
+  about once a minute, and only prices update every second.
 - **Chart** (`map-*`): a crop of `assets/blog/zerogex-gamma-chart-live.png`
   (SPY, July 29, 2026) saved as `chart-crop.png`, with bigger copies of the
   chart's own flip and wall labels laid over it.
