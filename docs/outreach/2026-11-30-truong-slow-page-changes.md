@@ -69,6 +69,21 @@ One to watch after a split, not before: the website is a single Node process
 through it, and at about 0.8 of a core it's close to the most one process
 can use. Freed cores won't help it past one core.
 
+**RDS, Thu Dec 3 (console, 5-minute averages, last 5 days):** about 40 to 50%
+through today's open, peaking near 50%. It has room, so the database is not
+the limit at the open; the box is. **Decision: do the engine-box split**, per
+zerogex-oa `docs/runbooks/engine_box_split.md` (its code is already in
+`release`): baseline and `make pull` on a weekday, prepare the engine box any
+day, cut over on Saturday Dec 5.
+
+The same graph shows RDS at 77 to 87% through Monday Nov 30's session and about
+40 to 53% in each session since. It dropped sharply around 8 PM ET Monday. The
+only change to member traffic that shipped in between was the preload change
+(`claude/prewarm-on-screen-symbol`), deployed that evening: nothing merged in
+zerogex-oa from Monday morning to Tuesday 5 PM. So it very likely halved the
+database's load in market hours. That's not proven from one graph, and the
+earlier days aren't on it.
+
 ## Result of the 9 AM check (Wed Dec 2, about 12:30 PM ET)
 
 **Our API gets slower for everyone after the open.** Server time per request,
