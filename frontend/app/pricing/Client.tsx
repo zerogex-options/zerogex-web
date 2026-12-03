@@ -515,6 +515,13 @@ function TierCard({
           <span>{t('moneyBackNote', { days: MONEY_BACK_GUARANTEE_DAYS })}</span>
         </p>
       )}
+      {sale && (
+        // Where the guarantee note sits on every other paid card: said before
+        // they pay, so a sale price is never bought expecting the refund.
+        <p style={{ margin: '8px 0 0', fontSize: 12, color: C.muted, lineHeight: 1.55 }}>
+          {t('saleFinalNote', { days: MONEY_BACK_GUARANTEE_DAYS })}
+        </p>
+      )}
       {keepsTrialUntil && (
         <p style={{ margin: '8px 0 0', fontSize: 12, color: C.muted, lineHeight: 1.55 }}>
           {t('keepTrialCardNote', { date: keepsTrialUntil })}
@@ -1563,16 +1570,16 @@ function PricingClientInner({
   //     subscription's first payment only), not the plan they are already on,
   //     and not for someone who has already used their one refund.
   //   • during the Black Friday sale, for a visitor it applies to: every card is
-  //     the sale price, paid today, under the guarantee (Basic monthly
-  //     included), and the trial plan offers its free trial at the regular
-  //     price as the alternative (trialInstead).
+  //     the sale price, paid today and final, with no money-back guarantee
+  //     (checkout leaves sale purchases uncovered), and the trial plan offers
+  //     its free trial at the regular price as the alternative (trialInstead).
   const cardTerms = useCallback(
     (tier: BillableTier) => {
       const planTrials = planHasFreeTrial({ tier, cadence }, trialPlans);
       if (saleEligible) {
         return {
           startsTrial: false,
-          hasGuarantee: !guaranteeUsed,
+          hasGuarantee: false,
           keepsTrial: false,
           sale: true,
           trialInstead: planTrials,

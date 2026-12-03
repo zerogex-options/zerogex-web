@@ -126,6 +126,8 @@ export const fr: Dictionary = {
   'termsGate.eyebrow': 'Conditions d’utilisation',
   'termsGate.title': 'Veuillez accepter nos Conditions pour continuer',
   'termsGate.body': 'Aucune acceptation de nos Conditions d’utilisation et de notre Politique de confidentialité n’est enregistrée pour votre compte. Veuillez les consulter et les accepter pour continuer à utiliser ZeroGEX.',
+  'termsGate.titleUpdated': 'Nous avons mis à jour nos Conditions',
+  'termsGate.bodyUpdated': 'Nous avons mis à jour nos Conditions d’utilisation : les achats à prix promotionnel sont désormais définitifs, sans garantie satisfait ou remboursé. Rien d’autre ne change pour votre abonnement. Veuillez les consulter et les accepter pour continuer à utiliser ZeroGEX.',
   'termsGate.submit': 'Accepter et continuer',
   'termsGate.submitting': 'Enregistrement…',
   'termsGate.error': 'Impossible d’enregistrer votre acceptation. Veuillez réessayer.',

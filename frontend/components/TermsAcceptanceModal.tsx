@@ -9,6 +9,10 @@ import { TERMS_VERSION, TERMS_EFFECTIVE_DATE_LABEL } from '@/core/legalTerms';
 
 interface TermsAcceptanceModalProps {
   onAccepted: () => void;
+  // The version this member accepted before, if any. Set when they accepted
+  // older Terms (a revision bumped TERMS_VERSION): they are told the Terms
+  // changed, and how, instead of being told no acceptance is on record.
+  previousVersion?: string | null;
 }
 
 /**
@@ -26,8 +30,10 @@ interface TermsAcceptanceModalProps {
  * links, recording the same version, so the row this produces is the same kind
  * of evidence a post-cutover signup produces.
  */
-export default function TermsAcceptanceModal({ onAccepted }: TermsAcceptanceModalProps) {
+export default function TermsAcceptanceModal({ onAccepted, previousVersion = null }: TermsAcceptanceModalProps) {
   const { t } = useLanguage();
+  // Accepted an earlier version: the Terms were revised under them.
+  const revised = typeof previousVersion === 'string' && previousVersion !== '' && previousVersion !== TERMS_VERSION;
   const [accepted, setAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -127,7 +133,7 @@ export default function TermsAcceptanceModal({ onAccepted }: TermsAcceptanceModa
         </div>
 
         <h2 style={{ fontSize: 22, fontWeight: 700, margin: '0 0 16px 0', lineHeight: 1.3 }}>
-          {t('termsGate.title')}
+          {t(revised ? 'termsGate.titleUpdated' : 'termsGate.title')}
         </h2>
 
         <p
@@ -139,7 +145,7 @@ export default function TermsAcceptanceModal({ onAccepted }: TermsAcceptanceModa
             margin: '0 0 18px 0',
           }}
         >
-          {t('termsGate.body')}
+          {t(revised ? 'termsGate.bodyUpdated' : 'termsGate.body')}
         </p>
 
         <label

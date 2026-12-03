@@ -30,6 +30,7 @@ Pro sowie jeder vierteljährliche und jährliche Plan wird beim Abschluss abgere
 - Die Zahlung wird vollständig auf die Karte erstattet, mit der du bezahlt hast (in der Regel innerhalb von 5-10 Werktagen sichtbar).
 - Dein Abonnement wird gekündigt, und der kostenpflichtige Zugang endet, sobald die Erstattung ausgestellt ist.
 - Die Garantie ist auf **eine Erstattung pro Kunde** begrenzt - pro Konto, E-Mail-Adresse oder Karte - und gilt nicht für Verlängerungen.
+- Angebotspreise sind endgültig: Ein Kauf zum Angebotspreis, etwa im Black-Friday-Angebot, ist nicht abgedeckt.
 
 ## So verwaltest du dein Abonnement
 
