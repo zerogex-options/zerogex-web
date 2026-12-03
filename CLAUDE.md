@@ -14,6 +14,9 @@
 ## Refund requests
 - For a refund the money-back guarantee doesn't cover (a trial that converted, or a renewal), apply the courtesy rule in `docs/refund-requests.md`: one courtesy refund per customer, only if they canceled, asked within a day of the charge, and haven't used the time since. The reply calls it a one-time courtesy. Everyone else gets the terms, politely. Don't open a reply with "no problem" or other reassurance.
 
+## Cancellation and refund alerts
+- The automatic cancellation and refund emails already ask each leaving member why, in my voice. Don't draft a reply by hand unless they typed something (the alert's subject then says "they wrote:"). Otherwise tell me no reply is needed.
+
 ## How to end every reply
 End every reply with these two sections:
 

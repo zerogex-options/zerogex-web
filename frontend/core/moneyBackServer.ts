@@ -1118,6 +1118,9 @@ export async function requestMoneyBackRefund(
   // --- 5. Tell people ----------------------------------------------------
   // The member hears once, when it is all done (it says the plan is canceled
   // and access has ended) — from whichever run completes the request.
+  // Whether that email reached them: the operator alert then says no reply is
+  // needed unless they typed something, because the email already asked why.
+  let memberEmailed = false;
   if (finished && recorded.amount > 0) {
     try {
       await sendMoneyBackRefundEmail(user.email, {
@@ -1125,7 +1128,10 @@ export async function requestMoneyBackRefund(
         planLabel,
         cardBrand: card?.brand ?? null,
         cardLast4: card?.last4 ?? null,
+        feedback,
+        comment,
       });
+      memberEmailed = true;
     } catch (err) {
       logAudit({
         type: 'money_back_refund_email_error',
@@ -1147,6 +1153,7 @@ export async function requestMoneyBackRefund(
       source: request.source,
       reason: feedback,
       comment,
+      memberEmailed,
       problems,
       subscriptionId,
       refundIds: recorded.refundIds,

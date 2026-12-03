@@ -25,6 +25,7 @@ import {
   type ParsedCancellationReason,
 } from './cancellationReason.ts';
 import type { LedgerRow } from './subscriberBucket.ts';
+import { NO_REPLY_NEEDED_TAG, THEY_WROTE_PREFIX, replyTriage } from './replyTriage.ts';
 
 // The two audit rows that mean "a member is leaving". They are DIFFERENT events
 // and both are worth an alert, because they carry different urgency:
@@ -346,6 +347,10 @@ export type ChurnAlertInput = {
   // (churnRefundFromLedger), or null/absent when there is none. A refund means
   // there is nothing to save, whatever the rest of the row says.
   refund?: ChurnRefund | null;
+  // Whether the member's automatic cancellation email went out for this
+  // subscription (a cancellation_ack_email_sent row names it). Only then does
+  // the alert say no reply is needed (core/replyTriage.ts). Absent = not known.
+  memberAsked?: boolean;
 };
 
 export type ChurnAlert = {
@@ -372,6 +377,9 @@ export type ChurnAlert = {
   // The money-back refund on this subscription, completed or still pending, or
   // null when there is none. Either way there is nothing to save.
   refund: ChurnRefund | null;
+  // Whether a person needs to reply, as one line for the end of the alert.
+  replyNote: string;
+  noReplyNeeded: boolean;
 };
 
 // Formats an ISO stamp the way the rest of the operator tooling does: ET, so it
@@ -418,14 +426,23 @@ export function buildChurnAlert(input: ChurnAlertInput, nowIso: string): ChurnAl
   const refund = input.refund ?? null;
   const refunded = refund?.status === 'completed';
 
+  // Whether the founder has to write by hand: only when they typed something,
+  // since their automatic email already asked the rest (core/replyTriage.ts).
+  const triage = replyTriage({
+    comment: reason.comment,
+    feedback: reason.feedback,
+    memberAsked: input.memberAsked === true,
+    emailName: 'cancellation',
+  });
+
   // The subject line is the whole product for anyone reading on a phone: it has
   // to say who left and why WITHOUT being opened. The free-text comment wins the
-  // slot when present (it is the real signal); the enum is the fallback.
+  // slot when present (it is the real signal); the enum is the fallback. It also
+  // says which alerts need you: "they wrote:" before a typed note, and "no reply
+  // needed" after one whose automatic email already asked.
   const subjectReason = reason.comment
-    ? truncate(reason.comment, 80)
-    : hasSignal
-      ? reasonLabel
-      : 'no reason given';
+    ? `${THEY_WROTE_PREFIX}${truncate(reason.comment, 70)}`
+    : `${hasSignal ? reasonLabel : 'no reason given'}${triage.noReplyNeeded ? NO_REPLY_NEEDED_TAG : ''}`;
   // Paying or trial leads the subject, so the one fact that decides whether
   // revenue just walked out is readable from the lock screen. A refund leads
   // instead, and so does a plan that has already ended, with a bill left
@@ -544,6 +561,8 @@ export function buildChurnAlert(input: ChurnAlertInput, nowIso: string): ChurnAl
     endedOnFailedPayment,
     billNote,
     refund,
+    replyNote: triage.note,
+    noReplyNeeded: triage.noReplyNeeded,
   };
 }
 

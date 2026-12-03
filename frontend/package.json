@@ -123,6 +123,7 @@
     "test:subscription-discounts": "node --experimental-strip-types --test tests/subscriptionDiscounts.test.ts",
     "test:cancellation-reason": "node --experimental-strip-types --test tests/cancellationReason.test.ts",
     "test:cancellation-email": "node --experimental-strip-types --test tests/cancellationEmail.test.ts",
+    "test:reply-triage": "node --experimental-strip-types --test tests/replyTriage.test.ts",
     "test:cancel-retention": "node --experimental-strip-types --test tests/cancelRetention.test.ts",
     "test:pending-plan-change": "node --experimental-strip-types --test tests/pendingPlanChange.test.ts",
     "test:cancel-decisions": "node --experimental-strip-types --test tests/cancelDecisions.test.ts",

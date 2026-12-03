@@ -436,6 +436,24 @@ function subscriptionStartLookup(db: DatabaseSync): (auditMessage: string) => st
   };
 }
 
+// Whether the member's automatic cancellation email went out for the
+// subscription a churn row is about. The webhook and the in-app cancel both
+// record it as a cancellation_ack_email_sent row naming the subscription, and
+// that email asks the question their reason calls for. On that evidence alone
+// the alert says no reply is needed (core/replyTriage.ts). Matched with instr,
+// not LIKE: the underscores in a Stripe id are LIKE wildcards.
+function memberAskedLookup(db: DatabaseSync): (auditMessage: string) => boolean {
+  const ackFor = db.prepare(
+    `SELECT 1 AS hit FROM audit_events
+      WHERE type = 'cancellation_ack_email_sent' AND instr(message, ?) > 0
+      LIMIT 1`,
+  );
+  return (auditMessage) => {
+    const subscriptionId = parseChurnSubscriptionId(auditMessage);
+    return subscriptionId ? Boolean(ackFor.get(subscriptionId)) : false;
+  };
+}
+
 // The money-back refund on the subscription a churn row is about, read at send
 // time: a member who cancels and then takes the 7-day refund before this sweep
 // runs has no plan left to save (see ChurnRefund in core/cancellationAlert.ts).
@@ -523,6 +541,7 @@ async function run(db: DatabaseSync, batch: ChurnRow[], to: string | null): Prom
   const subscriptionStartedAt = subscriptionStartLookup(db);
   const billingFor = billingLookup(db);
   const refundFor = refundLookup(db);
+  const memberAskedFor = memberAskedLookup(db);
 
   for (const row of batch) {
     const kind = classifyChurnEvent(row.type);
@@ -547,6 +566,7 @@ async function run(db: DatabaseSync, batch: ChurnRow[], to: string | null): Prom
         // buildChurnAlert reads that off the row and ignores this.)
         currentPeriodEndIso: kind === 'pending' ? row.current_period_end : null,
         refund: refundFor(row.message),
+        memberAsked: memberAskedFor(row.message),
       },
       NOW_ISO,
     );
@@ -558,6 +578,7 @@ async function run(db: DatabaseSync, batch: ChurnRow[], to: string | null): Prom
       if (alert.saveWindowNote) console.log(`      ${alert.saveWindowNote}`);
       if (alert.billNote) console.log(`      ${alert.billNote}`);
       if (alert.refund) console.log(`      refund: ${describeRefund(alert.refund)}`);
+      console.log(`      ${alert.replyNote}`);
       console.log(`      billing: ${alert.billingLabel}`);
       console.log(`      reason: ${alert.reasonLabel}`);
       console.log(`      comment: ${alert.comment ?? '(none)'}`);
@@ -634,6 +655,7 @@ async function sendPreview(to: string): Promise<void> {
       tier: 'pro',
       billing: 'paying',
       currentPeriodEndIso: new Date(Date.now() + 26 * 86_400_000).toISOString(),
+      memberAsked: true,
     },
     NOW_ISO,
   );

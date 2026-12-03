@@ -773,7 +773,9 @@ test('refund line: how much and when, or what is still open', () => {
 test('refunded: the alert says the plan ended with the refund, not that it is savable', () => {
   const alert = buildChurnAlert(REFUNDED_ROW, NOW);
   assert.ok(
-    alert.subject.startsWith('[ZeroGEX] Canceled and refunded: member@example.com — I pay for 2 gamma exposure charts'),
+    alert.subject.startsWith(
+      '[ZeroGEX] Canceled and refunded: member@example.com — they wrote: I pay for 2 gamma exposure charts',
+    ),
   );
   assert.match(alert.headline, /^Refunded — they took the 7-day money-back refund/);
   assert.match(alert.headline, /no subscription left to save/);
