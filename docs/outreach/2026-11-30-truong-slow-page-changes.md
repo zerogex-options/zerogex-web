@@ -47,6 +47,43 @@ top -b -c -w 200 -n 2 -d 5 -o %CPU | awk '/^top -/{n++} n==2' | sed -n '3p;7,24p
 And the database: AWS console, RDS, the instance, Monitoring, CPUUtilization
 for today 9:30 to 11:00 ET (14:30 to 16:00 UTC).
 
+**Snapshot, Thu Dec 3 during the open (one 5-second reading):** 8 cores, 92%
+busy (`us` 88, `sy` 4, `id` 8), 11 processes ready to run for 8 cores, no
+steal, no disk wait. It's real demand, not the host throttling. By process
+(100% = one core):
+
+| What | Processes | Cores in use |
+|---|---|---|
+| Ingestion engines | 6 (one per symbol) | about 2.9 |
+| API workers | 4 | about 2.1 |
+| Website (`next-server`) | 1 | about 0.8 |
+| Analytics engines | 2 in view | about 0.2 |
+| nginx, journald | several | about 0.1 |
+
+The engines use more CPU than the API at the open, and the box has no room
+left, so the API waits its turn. That is the case the engine-box split was
+written for, provided RDS has headroom (its graph is the last check).
+
+One to watch after a split, not before: the website is a single Node process
+(`ecosystem.config.js`: `instances: 1`). Every member data request passes
+through it, and at about 0.8 of a core it's close to the most one process
+can use. Freed cores won't help it past one core.
+
+**RDS, Thu Dec 3 (console, 5-minute averages, last 5 days):** about 40 to 50%
+through today's open, peaking near 50%. It has room, so the database is not
+the limit at the open; the box is. **Decision: do the engine-box split**, per
+zerogex-oa `docs/runbooks/engine_box_split.md` (its code is already in
+`release`): baseline and `make pull` on a weekday, prepare the engine box any
+day, cut over on Saturday Dec 5.
+
+The same graph shows RDS at 77 to 87% through Monday Nov 30's session and about
+40 to 53% in each session since. It dropped sharply around 8 PM ET Monday. The
+only change to member traffic that shipped in between was the preload change
+(`claude/prewarm-on-screen-symbol`), deployed that evening: nothing merged in
+zerogex-oa from Monday morning to Tuesday 5 PM. So it very likely halved the
+database's load in market hours. That's not proven from one graph, and the
+earlier days aren't on it.
+
 ## Result of the 9 AM check (Wed Dec 2, about 12:30 PM ET)
 
 **Our API gets slower for everyone after the open.** Server time per request,
