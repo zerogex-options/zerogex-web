@@ -9,6 +9,13 @@ Companion visual mockups: [`twitter-ad-campaign-creative.html`](./twitter-ad-cam
 > [`launch-tweets-folds-of-honor.md`](./launch-tweets-folds-of-honor.md). This doc is
 > the **paid** plan; the two share a voice.
 
+> **December 2026:** the next campaign is [`receipts-ad-campaign.md`](./receipts-ad-campaign.md).
+> It keeps this doc's X setup (pixel, audiences, exclusions, the WARM gate) and
+> replaces the ads. Two corrections if any copy below is still running or reused:
+> COLD-1 and COLD-5 say the free levels refresh every second, but the free pages run
+> about 15 minutes behind live (`frontend/core/freeDelay.ts`); CONVERT-1 and CONVERT-5
+> quote the summer $19 / $29 promo, and the prices are now $39 (Basic) and $59 (Pro).
+
 ---
 
 ## At a glance

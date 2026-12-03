@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>ZeroGEX "Receipts" ad creative</title>
+<!--
+  One file renders every ad in the "Receipts" campaign. Pick the ad and the size
+  with the URL hash, #<ad>-<size>:
+
+    ads:   receipts · walls · map · offer
+    sizes: sq   = 1080x1080 (X and Reddit feed, 1:1)
+           tall = 1080x1350 (Reddit feed, 4:5)
+           wide = 1200x628  (X website card, 1.91:1)
+
+  The window must be exactly the size named, e.g. #walls-tall at 1080x1350.
+  `render.mjs` in this folder renders all twelve. Every number on these ads is
+  a published one: the wall figures are from
+  frontend/content/articles/how-often-do-gamma-walls-break.md, the prices from
+  frontend/core/billingPlans.ts. Change either and re-render.
+-->
+<style>
+  @font-face{font-family:'SG';src:url('../../../frontend/app/fonts/space-grotesk/space-grotesk-variable.woff2') format('woff2');font-weight:300 700;}
+  @font-face{font-family:'JBM';src:url('../../../frontend/app/fonts/jetbrains-mono/jetbrains-mono-variable.woff2') format('woff2');font-weight:400 800;}
+
+  :root{
+    --navy:#00202E; --navy2:#00141D; --ink:#14212B; --paper:#FFF4E8; --paper2:#F6E8D7;
+    --cream:#FFF1E6; --tan:#CDB8A8; --red:#F45854; --orange:#FF8A3D; --gold:#FFD380; --green:#1BC47D;
+    --sans:'SG','Space Grotesk',system-ui,sans-serif; --mono:'JBM','JetBrains Mono',ui-monospace,monospace;
+    --grad:linear-gradient(92deg,#FF9A3D 0%,#F45854 55%,#E0305A 100%);
+  }
+  *{margin:0;padding:0;box-sizing:border-box;}
+  html,body{width:100%;height:100%;background:var(--navy);overflow:hidden;}
+  body{font-family:var(--sans);color:var(--cream);-webkit-font-smoothing:antialiased;}
+
+  /* sizes -------------------------------------------------------------- */
+  body.sq  {--pad:64px; --gap:30px; --logo:70px; --h1:86px; --sub:29px; --pill:17px; --foot:22px; --fine:15px; --rw:430px; --rf:18.5px;}
+  body.tall{--pad:72px; --gap:34px; --logo:76px; --h1:98px; --sub:32px; --pill:18px; --foot:24px; --fine:16px; --rw:520px; --rf:18.5px;}
+  body.wide{--pad:46px; --gap:18px; --logo:48px; --h1:56px; --sub:20px; --pill:13px; --foot:16px; --fine:11.5px; --rw:360px; --rf:14.6px;}
+
+  /* frame -------------------------------------------------------------- */
+  .ad{display:none;position:fixed;inset:0;padding:var(--pad);gap:var(--gap);overflow:hidden;}
+  .ad.on{display:grid;}
+  .bg{position:absolute;inset:0;z-index:0;
+    background:
+      radial-gradient(900px 600px at 88% 8%, rgba(244,88,84,.16), transparent 60%),
+      radial-gradient(800px 560px at 0% 100%, rgba(255,138,61,.10), transparent 60%),
+      linear-gradient(180deg,var(--navy) 0%,var(--navy2) 100%);}
+  .bg::after{content:'';position:absolute;inset:0;
+    background-image:linear-gradient(rgba(255,241,230,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(255,241,230,.045) 1px,transparent 1px);
+    background-size:54px 54px;
+    -webkit-mask-image:radial-gradient(120% 100% at 70% 30%,#000 45%,transparent 100%);mask-image:radial-gradient(120% 100% at 70% 30%,#000 45%,transparent 100%);}
+  .ad>*:not(.bg){position:relative;z-index:1;}
+  .stripe{position:absolute !important;top:0;left:0;right:0;height:8px;background:var(--grad);z-index:3 !important;}
+
+  /* layouts: split = copy beside the visual, stack = copy above it */
+  body.sq .ad.split{grid-template:"top top" auto "copy vis" 1fr "foot foot" auto "fine fine" auto / 1fr var(--rw);}
+  body.sq .ad.stack{grid-template:"top" auto "copy" auto "vis" 1fr "foot" auto "fine" auto / 1fr;}
+  body.tall .ad{grid-template:"top" auto "copy" auto "vis" 1fr "foot" auto "fine" auto / 1fr;}
+  body.wide .ad{grid-template:"top vis" auto "copy vis" 1fr "foot vis" auto "fine vis" auto / 1fr var(--wv,46%);column-gap:40px;}
+
+  .top{grid-area:top;display:flex;align-items:center;justify-content:space-between;gap:18px;}
+  .logo{height:var(--logo);width:auto;display:block;}
+  .pill{font-family:var(--mono);font-size:var(--pill);letter-spacing:.16em;text-transform:uppercase;color:var(--tan);
+    border:1px solid rgba(255,211,128,.30);border-radius:100px;padding:.62em 1.15em;white-space:nowrap;}
+  body.wide .pill{display:none;}
+
+  .copy{grid-area:copy;display:flex;flex-direction:column;justify-content:center;gap:calc(var(--gap)*.8);min-width:0;}
+  h1{font-weight:700;font-size:var(--h1);line-height:.98;letter-spacing:-.025em;color:var(--cream);}
+  h1 .hl{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent;}
+  h1 .blk{display:block;}
+  .sub{font-size:var(--sub);line-height:1.28;color:rgba(255,241,230,.86);font-weight:400;max-width:30ch;}
+  .sub b{color:var(--cream);font-weight:600;}
+  body.tall .sub{max-width:36ch;}
+
+  .vis{grid-area:vis;min-height:0;min-width:0;display:flex;align-items:center;justify-content:center;}
+
+  .foot{grid-area:foot;display:flex;align-items:center;justify-content:space-between;gap:20px;
+    font-family:var(--mono);font-size:var(--foot);letter-spacing:.06em;text-transform:uppercase;
+    padding-top:calc(var(--gap)*.6);border-top:1px solid rgba(255,211,130,.18);}
+  .foot .tags{color:var(--gold);white-space:nowrap;}
+  .foot .cta{color:#fff;font-weight:700;white-space:nowrap;background:var(--grad);padding:.55em 1em;border-radius:10px;}
+  body.wide .foot{border-top:none;padding-top:0;justify-content:flex-start;}
+  body.wide .foot .tags{display:none;}
+  .fine{grid-area:fine;font-size:var(--fine);line-height:1.35;color:rgba(205,184,168,.78);}
+
+  /* the receipt ------------------------------------------------------- */
+  .rwrap{filter:drop-shadow(0 26px 34px rgba(0,0,0,.55));transform:rotate(2.4deg);}
+  .receipt{width:var(--rw);background:linear-gradient(180deg,var(--paper),var(--paper2));color:var(--ink);
+    font-family:var(--mono);font-size:var(--rf);line-height:1.5;padding:1.9em 1.5em 1.7em;position:relative;
+    --z:calc(var(--rf)*1.05);
+    -webkit-mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/var(--z) 51% repeat-x,
+                 conic-gradient(from 135deg at top,#0000,#000 1deg 89deg,#0000 90deg) top/var(--z) 51% repeat-x;
+            mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/var(--z) 51% repeat-x,
+                 conic-gradient(from 135deg at top,#0000,#000 1deg 89deg,#0000 90deg) top/var(--z) 51% repeat-x;}
+  .receipt .c{text-align:center;}
+  .receipt .brand{font-weight:800;letter-spacing:.32em;font-size:1.12em;}
+  .receipt .dim{color:#5d6a72;}
+  .receipt .hd{font-weight:800;letter-spacing:.08em;margin-top:.1em;}
+  .receipt hr{border:0;border-top:2px dashed rgba(20,33,43,.35);margin:.7em 0;}
+  .receipt .row{display:flex;align-items:baseline;gap:.35em;white-space:nowrap;}
+  .receipt .row .k{flex:none;}
+  .receipt .row .dots{flex:1;overflow:hidden;color:rgba(20,33,43,.38);}
+  .receipt .row .dots::before{content:'..........................................................................';}
+  .receipt .row .v{flex:none;font-weight:800;}
+  .receipt .ok{color:#0f8a57;} .receipt .no{color:#c9362f;}
+  .receipt .big .k,.receipt .big .v{font-size:1.08em;}
+  .barcode{height:2.2em;margin:.8em auto 0;width:80%;display:flex;gap:2px;align-items:stretch;}
+  .barcode i{display:block;background:var(--ink);}
+  .stamp{position:absolute;font-family:var(--sans);font-weight:700;text-transform:uppercase;letter-spacing:.06em;
+    color:#D93A36;border:.16em solid #D93A36;border-radius:.32em;padding:.28em .55em .22em;line-height:1.05;text-align:center;
+    font-size:calc(var(--rf)*1.55);transform:rotate(-13deg);mix-blend-mode:multiply;opacity:.92;
+    -webkit-mask-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' seed='7'/><feColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -2.6 0 0 0 2.05'/></filter><rect width='300' height='300' filter='url(%23n)'/></svg>");
+            mask-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' seed='7'/><feColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -2.6 0 0 0 2.05'/></filter><rect width='300' height='300' filter='url(%23n)'/></svg>");}
+
+  /* wall study bars --------------------------------------------------- */
+  .bars{width:100%;display:flex;flex-direction:column;gap:calc(var(--gap)*.55);}
+  .grp{font-family:var(--mono);font-size:calc(var(--foot)*.86);letter-spacing:.16em;text-transform:uppercase;color:var(--tan);margin-top:calc(var(--gap)*.2);}
+  .bar{display:grid;grid-template-columns:4.2em 1fr 4.6em;align-items:center;gap:.7em;font-family:var(--mono);font-size:calc(var(--sub)*1.05);}
+  .bar .sym{font-weight:700;color:var(--cream);}
+  .bar .trk{height:1.25em;border-radius:.35em;background:rgba(255,241,230,.08);border:1px solid rgba(255,241,230,.10);overflow:hidden;}
+  .bar .fill{height:100%;border-radius:.3em;}
+  .bar.sp .fill{background:linear-gradient(90deg,#FFD380,#FF9A3D);}
+  .bar.nq .fill{background:var(--grad);}
+  .bar .pct{font-weight:800;text-align:right;color:var(--cream);}
+  .bars .note{font-size:calc(var(--fine)*1.1);color:var(--tan);line-height:1.4;margin-top:calc(var(--gap)*.2);}
+  body.wide .bar{font-size:18px;} body.wide .grp{font-size:12px;}
+  body.tall .bars{gap:26px;} body.tall .bar{font-size:42px;} body.tall .grp{font-size:22px;}
+
+  /* product screenshot ------------------------------------------------ */
+  .shotwrap{position:relative;width:100%;aspect-ratio:1880/752;max-height:100%;}
+  .shot{display:block;width:100%;height:100%;border-radius:16px;
+    border:1px solid rgba(255,211,128,.22);box-shadow:0 30px 60px -28px rgba(0,0,0,.8);}
+  .tag{position:absolute;left:.9%;transform:translateY(-50%);font-family:var(--mono);font-weight:700;
+    font-size:calc(var(--foot)*.78);letter-spacing:.08em;text-transform:uppercase;padding:.28em .6em;border-radius:6px;
+    background:#1c2735;border:2px solid;white-space:nowrap;box-shadow:0 0 0 4px #232c3c;}
+  .tag.f{color:#FF7B77;border-color:#F45854;} .tag.c{color:#3FE39A;border-color:#1BC47D;} .tag.p{color:#FF7B77;border-color:#F45854;}
+  .chips{display:flex;flex-wrap:wrap;gap:.5em;font-family:var(--mono);font-size:calc(var(--foot)*.84);letter-spacing:.08em;text-transform:uppercase;}
+  .chips span{padding:.42em .8em;border-radius:8px;border:1px solid rgba(255,241,230,.18);color:var(--cream);background:rgba(255,241,230,.04);}
+  .chips .f{border-color:rgba(244,88,84,.6);} .chips .c{border-color:rgba(27,196,125,.55);} .chips .p{border-color:rgba(244,88,84,.55);} .chips .m{border-color:rgba(255,211,128,.55);}
+</style>
+</head>
+<body>
+
+<!-- 1. RECEIPTS: the hero. Trust, not features. -->
+<section class="ad split" id="receipts">
+  <div class="bg"></div><div class="stripe"></div>
+  <div class="top"><img class="logo" src="zerogex-title.png" alt="ZeroGEX"><span class="pill">Graded every day</span></div>
+  <div class="copy">
+    <h1><span class="blk">No screenshots.</span><span class="blk hl">Receipts.</span></h1>
+    <p class="sub">Every morning we post the day&rsquo;s SPX range. At 4&nbsp;PM we grade it. <b>The misses stay up.</b></p>
+  </div>
+  <div class="vis"><div class="rwrap"><div class="receipt">
+    <div class="c brand">ZEROGEX</div>
+    <div class="c dim">DAILY FORECAST RECEIPT</div>
+    <div class="c dim">SPX &middot; EVERY TRADING DAY</div>
+    <hr>
+    <div class="hd">BEFORE THE OPEN &middot; POSTED</div>
+    <div class="row"><span class="k">Projected range</span><span class="dots"></span><span class="v ok">&check;</span></div>
+    <div class="row"><span class="k">Expected volatility</span><span class="dots"></span><span class="v ok">&check;</span></div>
+    <div class="row"><span class="k">Levels + touch odds</span><span class="dots"></span><span class="v ok">&check;</span></div>
+    <div class="row"><span class="k">Direction call</span><span class="dots"></span><span class="v">NONE</span></div>
+    <hr>
+    <div class="hd">4:00 PM ET &middot; GRADED</div>
+    <div class="row"><span class="k">Range held?</span><span class="dots"></span><span class="v">YES / NO</span></div>
+    <div class="row"><span class="k">Misses</span><span class="dots"></span><span class="v no">PUBLISHED</span></div>
+    <hr>
+    <div class="c dim">zerogex.io/track-record</div>
+    <div class="barcode" data-seed="11"></div>
+    <div class="stamp" style="right:.15em;bottom:.35em;">Graded<br>in public</div>
+  </div></div></div>
+  <div class="foot"><span class="tags">$SPX &middot; zerogex.io</span><span class="cta">See today&rsquo;s levels &rarr;</span></div>
+  <div class="fine">Free levels run 15 minutes behind live. Not investment advice.</div>
+</section>
+
+<!-- 2. WALLS: the study. Curiosity plus proof that we measure. -->
+<section class="ad stack" id="walls" style="--wv:50%;">
+  <div class="bg"></div><div class="stripe"></div>
+  <div class="top"><img class="logo" src="zerogex-title.png" alt="ZeroGEX"><span class="pill">The wall study</span></div>
+  <div class="copy">
+    <h1>We tested <span class="hl">737</span> gamma walls.</h1>
+    <p class="sub">Flip side, wall size, time of day: none of them predicted a break. <b>The index did.</b></p>
+  </div>
+  <div class="vis"><div class="bars">
+    <div class="grp">Broke within an hour of a test &middot; S&amp;P 500</div>
+    <div class="bar sp"><span class="sym">SPY</span><span class="trk"><span class="fill" style="width:31.1%;display:block"></span></span><span class="pct">31%</span></div>
+    <div class="bar sp"><span class="sym">SPX</span><span class="trk"><span class="fill" style="width:30.7%;display:block"></span></span><span class="pct">31%</span></div>
+    <div class="grp">Nasdaq-100</div>
+    <div class="bar nq"><span class="sym">QQQ</span><span class="trk"><span class="fill" style="width:50.1%;display:block"></span></span><span class="pct">50%</span></div>
+    <div class="bar nq"><span class="sym">NDX</span><span class="trk"><span class="fill" style="width:46.8%;display:block"></span></span><span class="pct">47%</span></div>
+  </div></div>
+  <div class="foot"><span class="tags">$SPY $SPX $QQQ $NDX</span><span class="cta">Read the study &rarr;</span></div>
+  <div class="fine">A break is price closing beyond the wall for 10 straight minutes. 737 tests, late June to early September 2026. Past behavior, not a forecast.</div>
+</section>
+
+<!-- 3. MAP: the product, and the free way in. -->
+<section class="ad stack" id="map" style="--wv:54%;">
+  <div class="bg"></div><div class="stripe"></div>
+  <div class="top"><img class="logo" src="zerogex-title.png" alt="ZeroGEX"><span class="pill">Free &middot; no signup</span></div>
+  <div class="copy">
+    <h1>See where dealer hedging <span class="hl">flips.</span></h1>
+    <p class="sub">Above the flip, hedging tends to absorb moves. <b>Below it, the same hedging tends to amplify them.</b></p>
+  </div>
+  <div class="vis"><div class="shotwrap">
+    <img class="shot" src="chart-crop.png" alt="">
+    <!-- Bigger copies of the chart's own labels, laid over them. Percentages are
+         each line's height in chart-crop.png (SPY, July 29, 2026). -->
+    <span class="tag f" style="top:5.3%;">Gamma flip</span>
+    <span class="tag c" style="top:28.7%;">Call wall</span>
+    <span class="tag p" style="top:53.5%;transform:translateY(-30%);">Put wall</span>
+  </div></div>
+  <div class="foot"><span class="tags">SPX SPY QQQ NDX ES NQ</span><span class="cta">Today&rsquo;s levels, free &rarr;</span></div>
+  <div class="fine">Dealer positioning is modeled from the options chain. Free levels: 15-minute delay. Live on paid plans.</div>
+</section>
+
+<!-- 4. OFFER: the price and the trial, as a receipt. -->
+<section class="ad split" id="offer">
+  <div class="bg"></div><div class="stripe"></div>
+  <div class="top"><img class="logo" src="zerogex-title.png" alt="ZeroGEX"><span class="pill">7-day free trial</span></div>
+  <div class="copy">
+    <h1><span class="blk">Live dealer gamma.</span><span class="blk hl">$39/mo.</span></h1>
+    <p class="sub">Refreshed every second for SPX, SPY, QQQ, NDX, ES and NQ. <b>Try it free for 7 days.</b></p>
+  </div>
+  <div class="vis"><div class="rwrap"><div class="receipt">
+    <div class="c brand">ZEROGEX</div>
+    <div class="c dim">BASIC &middot; MONTHLY</div>
+    <hr>
+    <div class="row"><span class="k">Live gamma flip + walls</span><span class="dots"></span><span class="v ok">&check;</span></div>
+    <div class="row"><span class="k">Dealer positioning</span><span class="dots"></span><span class="v ok">&check;</span></div>
+    <div class="row"><span class="k">Options flow</span><span class="dots"></span><span class="v ok">&check;</span></div>
+    <div class="row"><span class="k">SPX SPY QQQ NDX ES NQ</span><span class="dots"></span><span class="v ok">&check;</span></div>
+    <div class="row"><span class="k">Refresh</span><span class="dots"></span><span class="v">1 SEC</span></div>
+    <hr>
+    <div class="row big"><span class="k">Due today</span><span class="dots"></span><span class="v">$0.00</span></div>
+    <div class="row"><span class="k">After 7 days</span><span class="dots"></span><span class="v">$39/MO</span></div>
+    <hr>
+    <div class="c dim">Cancel anytime from Account.</div>
+    <div class="c dim">3% of every subscription goes</div>
+    <div class="c dim">to Folds of Honor.</div>
+    <div class="barcode" data-seed="5"></div>
+    <div class="stamp" style="right:.15em;bottom:.35em;">7 days<br>free</div>
+  </div></div></div>
+  <div class="foot"><span class="tags">zerogex.io/pricing</span><span class="cta">Start 7 days free &rarr;</span></div>
+  <div class="fine">Free trial on Basic monthly only. Card on file; nothing is charged for 7 days. Not investment advice.</div>
+</section>
+
+<script>
+  // Deterministic barcodes, so a re-render is byte-for-byte stable.
+  document.querySelectorAll('.barcode').forEach(el => {
+    let s = Number(el.dataset.seed) || 1;
+    const rnd = () => (s = (s * 9301 + 49297) % 233280) / 233280;
+    for (let i = 0; i < 46; i++) {
+      const b = document.createElement('i');
+      b.style.width = (1 + Math.floor(rnd() * 4)) + 'px';
+      b.style.opacity = rnd() < 0.18 ? 0 : 1;
+      el.appendChild(b);
+    }
+  });
+  const [id, size] = (location.hash.slice(1) || 'receipts-sq').split('-');
+  document.body.classList.add(['sq', 'tall', 'wide'].includes(size) ? size : 'sq');
+  (document.getElementById(id) || document.getElementById('receipts')).classList.add('on');
+</script>
+</body>
+</html>
