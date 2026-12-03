@@ -84,6 +84,29 @@ zerogex-oa from Monday morning to Tuesday 5 PM. So it very likely halved the
 database's load in market hours. That's not proven from one graph, and the
 earlier days aren't on it.
 
+**Baseline, Thu Dec 3, 4:08 PM ET** (`make capacity-check LABEL=pre-split`,
+saved as `~/monitoring/capacity/2026-12-03-1608-pre-split.json`). It ran after
+the close, so it judged only memory, box and CPU: rerun it Friday between 10:00
+and 15:30 ET for the session gates. Even then the box's load was 7.85 on 8
+CPUs.
+
+**It found ingestion's CPU cap at 3 cores on the box, against 1.5 in the
+repo.** The repo's 1.5 is deliberate (zerogex-oa
+`setup/systemd/zerogex-oa-ingestion.service`, `docs/runbooks/mag7_rollout.md`):
+measured as enough on Nov 6, and kept low so ingestion doesn't crowd the box or
+the database. At 3 cores, ingestion used about 2.9 at Thursday's open, close to
+the 1.5 cores the API was short of. So unless it was raised on purpose,
+restoring 1.5 may fix much of the open slowdown at no cost. The tool's preview
+is `make service-limits-install UNIT=ingestion`; `CONFIRM=yes` applies it live,
+with no restart, and it can be undone. Judge it at Friday's open, with option
+row age, GEX every minute and the live price from the rerun, before deciding on
+Saturday.
+
+**The engine box installs units from the repo** (`deploy/engine_box.sh` copies
+`setup/systemd/*.service`), so after a split ingestion runs the file's 1.5
+cores whatever this box runs. If 3 is wanted, change the file before preparing
+the engine box.
+
 ## Result of the 9 AM check (Wed Dec 2, about 12:30 PM ET)
 
 **Our API gets slower for everyone after the open.** Server time per request,
