@@ -126,6 +126,8 @@ export const it: Dictionary = {
   'termsGate.eyebrow': 'Termini di servizio',
   'termsGate.title': 'Accetta i nostri Termini per continuare',
   'termsGate.body': 'Per il tuo account non risulta registrata alcuna accettazione dei nostri Termini di servizio e della Politica sulla privacy. Leggili e accettali per continuare a usare ZeroGEX.',
+  'termsGate.titleUpdated': 'Abbiamo aggiornato i nostri Termini',
+  'termsGate.bodyUpdated': 'Abbiamo aggiornato i Termini di servizio: gli acquisti a prezzo di offerta sono ora definitivi, senza garanzia soddisfatti o rimborsati. Per il resto il tuo piano non cambia. Leggili e accettali per continuare a usare ZeroGEX.',
   'termsGate.submit': 'Accetta e continua',
   'termsGate.submitting': 'Registrazione…',
   'termsGate.error': 'Non è stato possibile registrare la tua accettazione. Riprova.',

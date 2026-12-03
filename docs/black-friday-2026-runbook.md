@@ -18,6 +18,7 @@ The plan was to open on Black Friday, November 27. It opens early, at midnight o
 - **Pay today, no free trial.** Every plan except Basic monthly is paid up front anyway. On Basic monthly the card offers the choice: the sale price charged today ("Get Basic at 50% off"), or the regular 7-day free trial at $39 ("Prefer to try it free first?").
 - **First-time members only**: an account that has never held a subscription, the same rule as the free trial. Current and returning members don't see it, and checkout refuses it for them. This is what stops current members canceling to come back at half price.
 - **Covered by the 7-day money-back guarantee**, Basic monthly included, because every plan sold paid-up-front carries it. One refund per customer, as always.
+  **Changed for the next sale (Terms of 2026-12-03):** sale purchases are final, with no guarantee. Several 2026 sale buyers refunded within the week, so checkout no longer covers a sale price, and the pricing page, the checkout terms line, the help pages and the Terms say so.
 - **Never stacks.** At checkout it replaces a referral, partner or business-card discount. Partner commission still accrues, on the sale price.
 - **After the first 12 months** the plan renews at the regular price. Stripe drops the coupon by itself.
 

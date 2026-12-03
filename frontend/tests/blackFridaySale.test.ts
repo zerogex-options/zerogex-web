@@ -172,6 +172,7 @@ const SALE_KEYS = [
   'heroTrialSubtitleSale',
   'salePolicyLabel',
   'salePolicyBody',
+  'saleFinalNote',
 ];
 
 function placeholders(text: string): string[] {
@@ -191,9 +192,10 @@ test('every sale string is in every language, with the same placeholders', () =>
 });
 
 test('the copy states the terms checkout enforces', () => {
-  // Paid today, never with the trial, covered by the guarantee, first year only.
+  // Paid today, never with the trial, final with no guarantee, first year only.
   assert.match(dict.en.saleBannerTerms, /pay today/);
-  assert.match(dict.en.salePolicyBody, /money-back guarantee, Basic monthly included/);
+  assert.match(dict.en.salePolicyBody, /Sale purchases are final: they aren’t covered by the 7-day money-back guarantee/);
+  assert.match(dict.en.saleFinalNote, /^Sale price is final: no \{days\}-day money-back guarantee\.$/);
   assert.match(dict.en.salePolicyBody, /can’t be combined with a free trial or any other discount/);
   assert.match(dict.en.salePolicyBody, /renews at the regular price/);
   assert.match(dict.en.salePriceNoteMonthly, /12 monthly payments/);

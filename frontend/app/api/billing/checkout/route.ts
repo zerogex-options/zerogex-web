@@ -567,10 +567,13 @@ export async function POST(request: NextRequest) {
   // time): the terms line, the banner and the stamp all leave it out rather
   // than promise a refund the Account page would then refuse.
   //
-  // A Black Friday purchase is covered on every plan, Basic monthly included:
-  // the sale is paid up front in place of the trial, and every plan sold paid up
-  // front carries the guarantee. The money_back stamp is what the refund flow
-  // reads (core/moneyBackGuarantee.ts isCoveredStart), so it needs nothing else.
+  // A purchase at a sale price (the Black Friday sale) is never covered, on any
+  // plan: sale prices are final. The Black Friday 2026 sale covered them; the
+  // founder dropped that after several sale buyers refunded within the week. The Terms
+  // exclude sale purchases from the guarantee, the pricing page and Stripe's
+  // terms line say so before payment ('sale_final' below), and leaving off the
+  // money_back stamp is all the refund flow needs: it reads only the stamp
+  // (core/moneyBackGuarantee.ts isCoveredStart).
   const guaranteeUsed = hasPriorMoneyBackRefund({
     userId: actor.user.id,
     email: actor.user.email,
@@ -581,7 +584,8 @@ export async function POST(request: NextRequest) {
     !foundingTrialEndUnix &&
     !trialDays &&
     !guaranteeUsed &&
-    (saleApplied || skuHasMoneyBackGuarantee({ tier, cadence }));
+    !saleApplied &&
+    skuHasMoneyBackGuarantee({ tier, cadence });
 
   // What the post-checkout banner should say, decided here because this is the
   // only place that knows what was actually granted — the member lands on the
@@ -608,7 +612,9 @@ export async function POST(request: NextRequest) {
       ? { kind: noCardTrial ? 'trial_no_card' : 'trial', days: trialDays }
       : moneyBackCovered
         ? { kind: 'money_back', days: MONEY_BACK_GUARANTEE_DAYS }
-        : { kind: 'none' };
+        : saleApplied
+          ? { kind: 'sale_final', days: MONEY_BACK_GUARANTEE_DAYS }
+          : { kind: 'none' };
   const submitMessage = checkoutSubmitMessage({
     locale: normalizeLocale(request.cookies.get('lang')?.value ?? null),
     cadence,

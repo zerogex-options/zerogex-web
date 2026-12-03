@@ -18,9 +18,11 @@
 //     that changes nothing: those plans are paid up front already. On Basic
 //     monthly the member chooses: the sale price, charged today, or the regular
 //     7-day free trial at the regular price.
-//   • Covered by the 7-day money-back guarantee, Basic monthly included. Every
-//     plan the site sells paid up front carries the guarantee, and a sale
-//     purchase is paid up front. The one-refund-per-customer limit still applies.
+//   • Final: NOT covered by the 7-day money-back guarantee, on any plan. The
+//     2026 sale covered sale purchases; from the 2026-12-03 Terms on, a sale
+//     price is final, and checkout leaves the money_back stamp off
+//     (app/api/billing/checkout/route.ts). The pricing page, the checkout terms
+//     line and the help pages all say so before payment.
 //   • Exclusive: it replaces a referral, partner or campaign discount for that
 //     checkout rather than stacking with it. Each of those is worth less than
 //     half off the first year (the partner rate is 25%, the business-card
