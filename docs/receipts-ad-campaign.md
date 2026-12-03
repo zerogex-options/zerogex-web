@@ -318,7 +318,9 @@ headline of the `receipts` image ad instead.
   (late June to early September 2026).
 - **Price:** Basic $39 a month, Pro $59. Only Basic monthly has the 7-day trial,
   with a card on file. Every other plan is paid up front under the 7-day
-  money-back guarantee.
+  money-back guarantee, except a purchase at a sale price: since the Terms of
+  December 3, 2026, those are final. Don't promise the guarantee in an ad that
+  runs during a sale.
 - **Folds of Honor:** "3% of every subscription goes to Folds of Honor", as on
   `/giving`.
 - **No** win rates, no "signals that make money", no customer quotes, and no
