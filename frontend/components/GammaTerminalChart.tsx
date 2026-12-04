@@ -6150,8 +6150,15 @@ function etDayKey(ts: string): string {
   return Number.isFinite(d.getTime()) ? ET_DAY_FMT.format(d) : "";
 }
 
+// A chip's label is 9.5-unit JetBrains Mono (a 600/1000 advance) at 0.08em
+// tracking, so each character steps 9.5 × 0.68 = 6.46 units (measured in the
+// browser), and the text sits 6 units in. The box mirrors that on the right:
+// 6 + the ink + 6, where the ink is every step but the last character's
+// tracking. The old 14 + 5.6/char under-measured every label past four
+// characters: CALL WALL touched its border, FLIP ↑ 739.57 and PIN · MODERATE
+// ran 2-3 units past it, and NO FLIP IN SELECTED EXPIRIES ran 15.
 function labelWidth(label: string): number {
-  return 14 + label.length * 5.6;
+  return 6 + label.length * 9.5 * 0.68 - 9.5 * 0.08 + 6;
 }
 
 /**
