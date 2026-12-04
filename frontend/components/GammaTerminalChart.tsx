@@ -365,25 +365,31 @@ const DESKTOP_RAIL_W = DESKTOP_CANVAS.RAIL_RIGHT - DESKTOP_CANVAS.RAIL_LEFT;
 export const DESKTOP_MIN_WIDTH = 700;
 
 /**
- * The desktop board at the card's own width. The 1360-unit board used to be
- * scaled down to fit its card, and no desktop page gives it 1360px: beside
- * the ladders on the Terminal page (550-1080px) and on the Dashboard
- * (690-1210px) its 10-11 unit labels rendered at 4-9px. Narrower than the
- * board, the frame now narrows to the card instead (1 unit = 1 CSS px): the
- * tape and the rail give up the width, the axis column and the type keep
- * their size, and the height steps down in proportion, to a floor. At 1360
- * this returns the board unchanged.
+ * The desktop board at the card's own width, 1 unit = 1 CSS px. The 1360-unit
+ * board used to be scaled to fit its card. Beside the ladders on the Terminal
+ * page (550-1080px) and on the Dashboard (690-1210px) that shrank its 10-11
+ * unit labels to 4-9px, so narrower cards were the first to get the board
+ * drawn at their width. Wider ones kept the scaling, which was harmless while
+ * the Terminal page stopped at 1536px. It doesn't any more (it fills the space
+ * a collapsed sidebar leaves), and at 2000px the scaled board printed 15px
+ * labels on a tape no roomier than the board's own.
+ *
+ * So the frame takes the card's width either way. The axis column and the
+ * type keep their size; narrower, the tape and the rail give up the width,
+ * and wider, the tape takes it while the rail stays the board's 180. The
+ * height follows the width in proportion, to a floor, so a card wider than
+ * the board stands exactly as tall as the scaled board did (My Dashboard
+ * predicts that height; see estimatedChartHeight). At 1360 this returns the
+ * board unchanged.
  *
  * `fillHeight` is the full-screen board: drawn 1:1 at any width, the wide
- * screen included (the 1360 board scaled up would print 15px labels on a
- * 1920px monitor and still not reach the bottom of it), and as tall as the
- * space the window leaves it, so the tape takes the whole screen in both
- * directions.
+ * screen included, and as tall as the space the window leaves it, so the
+ * tape takes the whole screen in both directions.
  */
 function desktopCanvas(width: number, fillHeight: number | null = null): ChartCanvas {
   const D = DESKTOP_CANVAS;
-  if (width >= D.VW && fillHeight == null) return D;
   const VW = Math.round(width);
+  if (VW === D.VW && fillHeight == null) return D;
   const VH =
     fillHeight != null
       ? Math.max(FULLSCREEN_MIN_VH, Math.round(fillHeight))
@@ -3134,7 +3140,7 @@ export default function GammaTerminalChart({
   // Snapshot the instrument exactly as it stands — same overlays, same zoom,
   // same expiry filter — the way TradingView's camera does. The raster comes
   // off the SVG's viewBox, so the file is the board as drawn for this card, at
-  // 2x: 1360x636 in a card at least that wide, the card's own width below it.
+  // 2x: the card's own width, at any width (see desktopCanvas).
   const [exportState, setExportState] = useState<"idle" | "working" | "error">("idle");
 
   const downloadPng = async () => {

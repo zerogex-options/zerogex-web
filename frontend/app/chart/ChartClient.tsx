@@ -158,7 +158,12 @@ export default function ChartClient({
   const [introOpen, setIntroOpen] = useState(delayed);
 
   return (
-    <PageShell width="wide">
+    // Full width, not `wide`: the terminal is an instrument, and the 1536px
+    // cap left it the same size whether the sidebar was open or collapsed,
+    // with the freed space as empty margin. PageShell keeps its padding at
+    // every width, the copy keeps its own reading measure (maxWidth 760), and
+    // the Key Levels cards reflow to fill the row.
+    <PageShell width="bleed">
       {/* Hero */}
       <header className="mb-6">
         <div className="flex items-center gap-2 mb-3">

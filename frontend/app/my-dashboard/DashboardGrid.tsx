@@ -83,8 +83,8 @@ const ESTIMATE_WIDTH_SLACK_PX = 24;
 /**
  * The height a full-width Gamma Chart would be in a grid this wide, for a
  * board with no chart on it to measure. Mirrors the chart's own canvas rules
- * (components/GammaTerminalChart: desktopCanvas / compactCanvas): the
- * 1360×636 board scaled to the card, never under 460 units tall; or, under
+ * (components/GammaTerminalChart: desktopCanvas / compactCanvas): the board
+ * drawn at the card's width and 636/1360 of it tall, never under 460; or, under
  * DESKTOP_MIN_WIDTH (COMPACT_MAX_WIDTH on a phone-sized or touch screen), the
  * compact board — short and wide in a landscape window, tall in a portrait one.
  */
