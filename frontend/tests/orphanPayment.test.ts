@@ -157,6 +157,7 @@ test('a recovery that stamps its pointer counts as a Full Subscriber', () => {
     stripeSubscriptionId: recoverySub,
     lastPaidSubscriptionId: recoverySub,
     lastPaidInvoiceAt: '2026-09-03T13:22:05.041Z',
+    freeFirstPeriodSubscriptionId: null,
   });
   assert.equal(stamped.bucket, 'fullSubscriber');
 
@@ -169,6 +170,7 @@ test('a recovery that stamps its pointer counts as a Full Subscriber', () => {
     stripeSubscriptionId: recoverySub,
     lastPaidSubscriptionId: null,
     lastPaidInvoiceAt: null,
+    freeFirstPeriodSubscriptionId: null,
   });
   assert.equal(unstamped.bucket, 'converting');
 });

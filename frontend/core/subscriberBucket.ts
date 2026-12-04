@@ -46,6 +46,25 @@ export type SubscriberBucketInput = {
   stripeSubscriptionId: string | null;
   lastPaidSubscriptionId: string | null;
   lastPaidInvoiceAt: string | null;
+  // The subscription whose FIRST billing period was free, if any
+  // (users.free_first_period_subscription_id): it opened on a $0 invoice with
+  // no trial, because a discount covered the whole first period — the
+  // refer-a-friend "first month free" on a plan paid up front, or a 100%-off
+  // promotion code typed at checkout. Stamped by the Stripe webhook, and once by
+  // the migration in core/db.ts for subscriptions that predate it.
+  //
+  // Such a member has access and an `active` subscription, has paid nothing,
+  // and has no charge in flight either: the first real charge is a whole period
+  // away. That is a free trial in all but Stripe's name, so until an invoice
+  // clears on the subscription they count on the Free Trial line, and a decline
+  // of that first real charge reads as Trial Grace. Left on Converting, they
+  // sat there for the whole free month and the ledger's fallback window then
+  // promoted them to Full Subscriber two days in, with no money ever taken.
+  //
+  // A POINTER, compared with stripeSubscriptionId like the pair above, so it
+  // speaks only for the subscription the member is on now. REQUIRED, with no
+  // default, for the same reason.
+  freeFirstPeriodSubscriptionId: string | null;
 };
 
 export type SubscriberBucketVerdict = {
@@ -94,6 +113,27 @@ export function subscriptionPaidAt(input: {
   return input.lastPaidInvoiceAt;
 }
 
+/**
+ * Whether the member is inside a free first period that has not ended in a
+ * payment: the subscription they are on opened with a $0 invoice and no trial
+ * (see SubscriberBucketInput.freeFirstPeriodSubscriptionId), and no invoice has
+ * cleared on it since. Once one does, they are an ordinary paying member and
+ * this never speaks for them again.
+ *
+ * Mirrored by the CASE in currentPayingCounts (core/monitoring.ts), held in
+ * lockstep by the same oracle in tests/subscriberBucket.test.ts.
+ */
+export function inUnpaidFreeFirstPeriod(input: {
+  stripeSubscriptionId: string | null;
+  lastPaidSubscriptionId: string | null;
+  lastPaidInvoiceAt: string | null;
+  freeFirstPeriodSubscriptionId: string | null;
+}): boolean {
+  if (!input.stripeSubscriptionId) return false;
+  if (input.freeFirstPeriodSubscriptionId !== input.stripeSubscriptionId) return false;
+  return !subscriptionPaidAt(input);
+}
+
 export function classifySubscriberBucket(input: SubscriberBucketInput): SubscriberBucketVerdict {
   const status = input.subscriptionStatus;
   const tier = normalizeBucketTier(input.tier);
@@ -132,7 +172,9 @@ export function classifySubscriberBucket(input: SubscriberBucketInput): Subscrib
 
   // Free Trial is decided by STATUS, exactly as the chart's SQL does — a
   // trialer who has already clicked Cancel keeps their access to the end of the
-  // trial, so they stay on this line until the trial actually lapses.
+  // trial, so they stay on this line until the trial actually lapses. (The one
+  // other way onto this line is a free first period, below: `active` in
+  // Stripe's terms, a trial in every way the chart cares about.)
   if (status === 'trialing') {
     return verdict(
       'freeTrial',
@@ -151,6 +193,20 @@ export function classifySubscriberBucket(input: SubscriberBucketInput): Subscrib
     );
   }
 
+  // The same failure after a free first period. The webhook reads the grace
+  // reason off trial_end, which a free first period does not have, so it opens
+  // a 'renewal' window — and the renewal rule below would then count a member
+  // who has never paid anything as a Full Subscriber. The payment record says
+  // what the reason cannot: nothing has ever cleared on this subscription.
+  const freeFirstPeriod = inUnpaidFreeFirstPeriod(input);
+  if (status === 'past_due' && freeFirstPeriod) {
+    return verdict(
+      'trialGrace',
+      'past_due, the first real charge after a free first period was declined (nothing has ever cleared ' +
+        'on this subscription), still inside the recovery window',
+    );
+  }
+
   if (status === 'active') {
     // The trial→paid step, split by whether money has actually moved. Stripe
     // creates the post-trial invoice and flips the subscription to `active`
@@ -161,6 +217,16 @@ export function classifySubscriberBucket(input: SubscriberBucketInput): Subscrib
     const paidAt = subscriptionPaidAt(input);
     if (paidAt) {
       return verdict('fullSubscriber', `active, an invoice has cleared on this subscription (${paidAt})`);
+    }
+    // Active with nothing paid, but nothing in flight either: the first period
+    // was free, and the first real charge comes when it renews.
+    if (freeFirstPeriod) {
+      return verdict(
+        'freeTrial',
+        'active, but its first period was free: it opened on a $0 invoice with no trial (a referral month ' +
+          'or a 100%-off code), so nothing has been charged yet — the first real charge comes when the ' +
+          'period renews',
+      );
     }
     // Naming the stale pointer matters here: "active but never paid" reads as a
     // brand-new member, and for a returning one that is the wrong investigation.
@@ -254,6 +320,7 @@ const DAY_MS = 86_400_000;
 
 export type LedgerEventKind =
   | 'trialStarted'
+  | 'freePeriodStarted'
   | 'conversionPending'
   | 'converted'
   | 'orphanRecovered'
@@ -421,14 +488,28 @@ export type LedgerEvidence = {
   refunds?: LedgerRefundEvent[];
   trialSwitches?: LedgerTrialSwitchEvent[];
   noCardTrials?: LedgerNoCardTrial[];
+  // Subscriptions whose first period was free (users.free_first_period_subscription_id,
+  // the same pointer the chart reads): they opened on a $0 invoice with no trial.
+  // Read as set membership, like a refund: it is a fact about how the
+  // subscription began, and it decides what its `active` means — a free period
+  // with nothing paid and nothing in flight, not a charge pending.
+  freeFirstPeriods?: string[];
 };
 
 // The ending of a no-card trial that reached its end without a card.
 const NO_CARD_TRIAL_ENDED_DETAIL =
   'The free trial ended with no card on file, so Stripe canceled it — nothing was charged';
 
+// The arrival of a subscription whose first period is free. Says what was free
+// and why, because "active, nothing paid" is otherwise exactly what a charge in
+// flight looks like.
+const FREE_PERIOD_STARTED_DETAIL =
+  'Signed up with the first period free (a referral month or a 100%-off code) — card on file, nothing ' +
+  'charged until the first renewal';
+
 const KIND_LABELS: Record<LedgerEventKind, string> = {
   trialStarted: 'Trial started',
+  freePeriodStarted: 'First period free',
   conversionPending: 'Conversion charge pending',
   converted: 'Converted to paying',
   orphanRecovered: 'Paid period restored',
@@ -599,6 +680,14 @@ export function buildSubscriberLedger(
   for (const trial of evidence.noCardTrials ?? []) {
     if (trial.subId) noCardTrials.set(trial.subId, trial);
   }
+  // Subscriptions that opened on a free first period. Fed to the classifier as
+  // the same pointer the chart reads, so the two cannot disagree on a bucket.
+  const freeFirstPeriodSubs = new Set(evidence.freeFirstPeriods ?? []);
+  // For the wording only: a subscription that was ever `trialing` keeps the
+  // trial's words whatever the pointer says. (Neither writer records a trial as
+  // a free period; this is only so a bad pointer cannot make a row read wrong.)
+  const onFreeFirstPeriod = (s: SubState): boolean =>
+    freeFirstPeriodSubs.has(s.subId) && !s.sawTrial;
 
   // A no-card trial leaving the chart because it ran out with no card on file:
   // Stripe cancels it rather than charging anything. Only when no card was ever
@@ -795,6 +884,21 @@ export function buildSubscriberLedger(
         s.chargingAtOnce = false;
         push(ev, s, 'converted', 'fullSubscriber',
           arrivalDetail(s, ev.subId, 'The trial ended and the first payment cleared at once — now a paying subscriber'));
+      } else if (s.bucket === 'freeTrial' && s.status === 'active' && freeFirstPeriodSubs.has(ev.subId)) {
+        // The free period's first real charge. Its renewal sync came an hour
+        // earlier, when Stripe raised the invoice, and changed nothing (still
+        // active, still unpaid), so this is the only row that can book it —
+        // the next sync might be a month away.
+        push(ev, s, 'converted', 'fullSubscriber',
+          onFreeFirstPeriod(s)
+            ? 'The first real payment after a free first period cleared — now a paying subscriber'
+            : 'The first payment cleared — now a paying subscriber');
+      } else if (s.bucket === 'trialGrace' && freeFirstPeriodSubs.has(ev.subId)) {
+        // The declined first real charge went through on a retry. Booked here
+        // rather than on the `active` sync because, after a free period, that
+        // sync on its own reads as a return to the free period: whichever of the
+        // two Stripe delivers first, this row is the one that says what happened.
+        push(ev, s, 'recovered', 'fullSubscriber', 'The retry went through — now a paying subscriber');
       }
       continue;
     }
@@ -893,6 +997,7 @@ export function buildSubscriberLedger(
       stripeSubscriptionId: ev.subId,
       lastPaidSubscriptionId: s.paidAt ? ev.subId : null,
       lastPaidInvoiceAt: s.paidAt,
+      freeFirstPeriodSubscriptionId: freeFirstPeriodSubs.has(ev.subId) ? ev.subId : null,
     }).bucket;
 
     if (next !== s.bucket) {
@@ -900,6 +1005,30 @@ export function buildSubscriberLedger(
       // at the payment-setup gate, say) is not an event — it never arrived.
       if (s.bucket === null && next === 'notCounted') {
         s.bucket = next;
+      } else if (next === 'freeTrial' && ev.status === 'active' && freeFirstPeriodSubs.has(ev.subId)) {
+        // A free first period: `active` with nothing paid, which would otherwise
+        // read as a conversion charge pending — and sit there, unresolved, for
+        // the whole free period, until the fallback window called it paid.
+        const first = firstPayment.get(ev.subId);
+        if (
+          s.bucket === 'trialGrace' &&
+          first &&
+          first.atMs >= atMs &&
+          first.atMs - atMs <= CHARGED_AT_ONCE_MS
+        ) {
+          // The retry went through and this sync merely arrived ahead of its
+          // payment, which books the recovery a moment later. No row: the
+          // member never went back to the free period.
+        } else if (s.paused) {
+          s.paused = false;
+          push(ev, s, 'resumed', next,
+            'Pause ended — access restored, still inside the free first period with nothing paid');
+        } else if (s.bucket === 'trialGrace') {
+          push(ev, s, 'freePeriodStarted', next,
+            'The declined first charge was settled without a payment — back on the free first period, still nothing paid');
+        } else {
+          push(ev, s, 'freePeriodStarted', next, FREE_PERIOD_STARTED_DETAIL);
+        }
       } else if (next === 'freeTrial') {
         push(
           ev,
@@ -939,7 +1068,9 @@ export function buildSubscriberLedger(
           s,
           'trialChargeDeclined',
           next,
-          'The first charge after the trial was declined — Stripe is retrying, access retained for now',
+          onFreeFirstPeriod(s)
+            ? 'The first real charge after a free first period was declined — Stripe is retrying, access retained for now'
+            : 'The first charge after the trial was declined — Stripe is retrying, access retained for now',
           !isFailureOpen(s),
         );
       } else if (next === 'fullSubscriber') {
@@ -988,7 +1119,9 @@ export function buildSubscriberLedger(
         else if (failed) detail = 'The first charge was declined — access removed';
         else if (open) detail = 'The declined charge was not paid in time — access removed';
         else if (endedForWantOfCard(s, atMs)) detail = NO_CARD_TRIAL_ENDED_DETAIL;
-        else if (s.bucket === 'freeTrial' && trialPhase) detail = 'Trial ended without a successful charge — access removed';
+        else if (s.bucket === 'freeTrial' && onFreeFirstPeriod(s)) {
+          detail = 'Ended during the free first period, before anything was charged — access removed';
+        } else if (s.bucket === 'freeTrial' && trialPhase) detail = 'Trial ended without a successful charge — access removed';
         else if (s.bucket === 'freeTrial') detail = 'Trial ended — access removed';
         push(ev, s, 'accessEnded', next, detail, failed);
       }
@@ -1057,7 +1190,11 @@ export function buildSubscriberLedger(
         detail: ev.cancelAtPeriodEnd
           ? paid
             ? 'Clicked Cancel on a paid subscription — keeps access until the paid period ends, then drops off'
-            : 'Clicked Cancel during the free trial — keeps access until the trial ends, then leaves without ever being charged'
+            : onFreeFirstPeriod(s)
+              ? s.bucket === 'freeTrial'
+                ? 'Clicked Cancel during the free first period — keeps access until it ends, then leaves without ever being charged'
+                : 'Clicked Cancel without ever having been charged — leaves at the end of the period'
+              : 'Clicked Cancel during the free trial — keeps access until the trial ends, then leaves without ever being charged'
           : 'Cancellation reversed — staying on',
       });
     }

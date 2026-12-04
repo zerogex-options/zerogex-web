@@ -1,6 +1,7 @@
 import path from 'path';
 import { DatabaseSync } from 'node:sqlite';
 import { deriveMailboxKeys } from './mailboxKey.ts';
+import { freeFirstPeriodsFromAudit } from './subscriptionPayments.ts';
 
 const DB_PATH = process.env.AUTH_DB_PATH ?? path.join(process.cwd(), 'data', 'auth.db');
 
@@ -730,6 +731,32 @@ function initDb(): DatabaseSync {
     ).run();
   }
 
+  // The subscription whose FIRST billing period was free: it opened on a $0
+  // invoice with no trial, because a discount covered the whole period — the
+  // refer-a-friend first month free on a plan paid up front, or a 100%-off
+  // promotion code. A POINTER, like last_paid_subscription_id, compared with
+  // stripe_subscription_id at read time. The Stripe webhook stamps it when that
+  // opening invoice is paid (maybeStampFirstPayment); nothing clears it, and it
+  // only speaks while no invoice has cleared on the subscription it names
+  // (inUnpaidFreeFirstPeriod in core/subscriberBucket.ts).
+  //
+  // Monitoring only: the admin headcount counts such a member on Free Trial
+  // until a real charge clears, instead of on Converting (a charge in flight)
+  // for the whole free period. Nothing in billing or access reads it.
+  //
+  // Backfilled ONCE from the audit trail, gated on the column having just been
+  // added like the pointer backfills above. Guarded rather than allowed to
+  // throw, because getDb() runs this at boot: a failure must cost a dashboard
+  // line, not the site. A member it misses stays on Converting until their
+  // first real charge, which is where they were before.
+  if (ensureColumn('users', 'free_first_period_subscription_id', 'TEXT')) {
+    try {
+      backfillFreeFirstPeriods(db);
+    } catch (err) {
+      console.error('[db] free_first_period_subscription_id backfill failed:', err);
+    }
+  }
+
   // Soft-delete marker for self-service account deletion (see
   // app/api/account/delete/route.ts + the /account danger zone). NULL = active;
   // set to the ISO timestamp when the member deletes their account. We keep the
@@ -1306,6 +1333,37 @@ function initDb(): DatabaseSync {
   `);
 
   return db;
+}
+
+// The one-time backfill for users.free_first_period_subscription_id (see the
+// column's note in initDb): every subscription that opened on a $0 invoice and
+// never trialed, read off the audit trail. Two scans of audit_events, once.
+// Exported for tests/freeFirstPeriodBackfill.test.ts.
+export function backfillFreeFirstPeriods(db: DatabaseSync): number {
+  const trialed = new Set<string>();
+  const syncRows = db
+    .prepare(
+      `SELECT message FROM audit_events
+        WHERE type = 'stripe_subscription_sync' AND message LIKE '%status=trialing%'`,
+    )
+    .all() as Array<{ message: string }>;
+  for (const row of syncRows) {
+    const subId = row.message.match(/sub_[A-Za-z0-9]+/)?.[0];
+    if (subId) trialed.add(subId);
+  }
+  const invoiceRows = db
+    .prepare(
+      `SELECT user_id AS userId, type, message FROM audit_events
+        WHERE type = 'stripe_invoice_paid' AND message LIKE '%billing_reason=subscription_create%'
+        ORDER BY created_at ASC`,
+    )
+    .all() as Array<{ userId: string | null; type: string; message: string }>;
+  const stamp = db.prepare(`UPDATE users SET free_first_period_subscription_id = ? WHERE id = ?`);
+  let stamped = 0;
+  for (const { userId, subId } of freeFirstPeriodsFromAudit(invoiceRows, trialed)) {
+    stamped += Number((stamp.run(subId, userId) as { changes: number | bigint }).changes);
+  }
+  return stamped;
 }
 
 export function getDb(): DatabaseSync {

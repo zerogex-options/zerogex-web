@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import {
   buildSubscriberLedger,
   classifySubscriberBucket,
@@ -24,13 +26,29 @@ import {
 //     AND subscription_status IN ('active','trialing','past_due')
 //   CASE WHEN subscription_status = 'trialing'                  THEN 'trialing'
 //        WHEN subscription_status = 'past_due'
-//             AND payment_grace_reason = 'trial'                THEN 'graceTrial'
+//             AND (payment_grace_reason = 'trial'
+//                  OR (free_first_period_subscription_id = stripe_subscription_id
+//                      AND (last_paid_subscription_id IS NULL
+//                           OR last_paid_subscription_id <> stripe_subscription_id
+//                           OR last_paid_invoice_at IS NULL)))  THEN 'graceTrial'
+//        WHEN subscription_status = 'active'
+//             AND (last_paid_subscription_id IS NULL
+//                  OR stripe_subscription_id IS NULL
+//                  OR last_paid_subscription_id <> stripe_subscription_id
+//                  OR last_paid_invoice_at IS NULL)
+//             AND free_first_period_subscription_id
+//                 = stripe_subscription_id                      THEN 'trialing'
 //        WHEN subscription_status = 'active'
 //             AND (last_paid_subscription_id IS NULL
 //                  OR stripe_subscription_id IS NULL
 //                  OR last_paid_subscription_id <> stripe_subscription_id
 //                  OR last_paid_invoice_at IS NULL)             THEN 'converting'
 //        ELSE                                                        'active'
+//
+// SQL's three-valued logic is spelled out below rather than left to `===`:
+// `x = NULL` is never true, so a NULL free_first_period_subscription_id or
+// stripe_subscription_id can never satisfy the equality, and a NULL inside an OR
+// that has no TRUE term leaves the whole WHEN unmatched.
 function sqlOracle(row: SubscriberBucketInput): string {
   const tier = normalizeBucketTier(row.tier);
   const inWhere =
@@ -40,16 +58,32 @@ function sqlOracle(row: SubscriberBucketInput): string {
       row.subscriptionStatus === 'past_due');
   if (!inWhere) return 'notCounted';
   if (row.subscriptionStatus === 'trialing') return 'freeTrial';
-  if (row.subscriptionStatus === 'past_due' && row.paymentGraceReason === 'trial') return 'trialGrace';
+  // free_first_period_subscription_id = stripe_subscription_id: true only when
+  // both are non-NULL and equal.
+  const freeIsCurrent =
+    row.freeFirstPeriodSubscriptionId != null &&
+    row.stripeSubscriptionId != null &&
+    row.freeFirstPeriodSubscriptionId === row.stripeSubscriptionId;
+  // The graceTrial OR-group without stripe_subscription_id IS NULL: inside the
+  // AND it sits beside freeIsCurrent, which already requires a non-NULL id, so
+  // the `<>` comparisons are ordinary there.
+  const unpaidOnFreeSub =
+    row.lastPaidSubscriptionId == null ||
+    row.lastPaidSubscriptionId !== row.stripeSubscriptionId ||
+    row.lastPaidInvoiceAt == null;
   if (
-    row.subscriptionStatus === 'active' &&
-    (row.lastPaidSubscriptionId == null ||
-      row.stripeSubscriptionId == null ||
-      row.lastPaidSubscriptionId !== row.stripeSubscriptionId ||
-      row.lastPaidInvoiceAt == null)
+    row.subscriptionStatus === 'past_due' &&
+    (row.paymentGraceReason === 'trial' || (freeIsCurrent && unpaidOnFreeSub))
   ) {
-    return 'converting';
+    return 'trialGrace';
   }
+  const unpaid =
+    row.lastPaidSubscriptionId == null ||
+    row.stripeSubscriptionId == null ||
+    row.lastPaidSubscriptionId !== row.stripeSubscriptionId ||
+    row.lastPaidInvoiceAt == null;
+  if (row.subscriptionStatus === 'active' && unpaid && freeIsCurrent) return 'freeTrial';
+  if (row.subscriptionStatus === 'active' && unpaid) return 'converting';
   return 'fullSubscriber';
 }
 
@@ -61,16 +95,27 @@ const PAID_ON_THIS_SUB = {
   stripeSubscriptionId: 'sub_current',
   lastPaidSubscriptionId: 'sub_current',
   lastPaidInvoiceAt: '2026-08-28T00:45:00Z',
+  freeFirstPeriodSubscriptionId: null,
 };
 const NEVER_PAID = {
   stripeSubscriptionId: 'sub_current',
   lastPaidSubscriptionId: null,
   lastPaidInvoiceAt: null,
+  freeFirstPeriodSubscriptionId: null,
 };
 const PAID_ON_A_PREVIOUS_SUB = {
   stripeSubscriptionId: 'sub_current',
   lastPaidSubscriptionId: 'sub_previous',
   lastPaidInvoiceAt: '2026-08-03T03:42:56.466Z',
+  freeFirstPeriodSubscriptionId: null,
+};
+// Opened on a free first period (a referral month, a 100%-off code) and nothing
+// has cleared on it since.
+const FREE_FIRST_PERIOD_UNPAID = {
+  stripeSubscriptionId: 'sub_current',
+  lastPaidSubscriptionId: null,
+  lastPaidInvoiceAt: null,
+  freeFirstPeriodSubscriptionId: 'sub_current',
 };
 
 const STATUSES = ['active', 'trialing', 'past_due', 'canceled', 'unpaid', 'incomplete', 'paused', null];
@@ -79,6 +124,7 @@ const REASONS = ['trial', 'renewal', null];
 const CURRENT_SUBS = ['sub_current', null];
 const PAID_SUBS = ['sub_current', 'sub_previous', null];
 const PAID_ATS = ['2026-08-01T00:00:00Z', null];
+const FREE_SUBS = ['sub_current', 'sub_previous', null];
 
 test('classifier agrees with the chart SQL across every state combination', () => {
   for (const subscriptionStatus of STATUSES) {
@@ -87,26 +133,106 @@ test('classifier agrees with the chart SQL across every state combination', () =
         for (const stripeSubscriptionId of CURRENT_SUBS) {
           for (const lastPaidSubscriptionId of PAID_SUBS) {
             for (const lastPaidInvoiceAt of PAID_ATS) {
-              const row = {
-                subscriptionStatus,
-                tier,
-                paymentGraceReason,
-                stripeSubscriptionId,
-                lastPaidSubscriptionId,
-                lastPaidInvoiceAt,
-              };
-              assert.equal(
-                classifySubscriberBucket(row).bucket,
-                sqlOracle(row),
-                `status=${subscriptionStatus} tier=${tier} reason=${paymentGraceReason} `
-                  + `sub=${stripeSubscriptionId} paidSub=${lastPaidSubscriptionId} paidAt=${lastPaidInvoiceAt}`,
-              );
+              for (const freeFirstPeriodSubscriptionId of FREE_SUBS) {
+                const row = {
+                  subscriptionStatus,
+                  tier,
+                  paymentGraceReason,
+                  stripeSubscriptionId,
+                  lastPaidSubscriptionId,
+                  lastPaidInvoiceAt,
+                  freeFirstPeriodSubscriptionId,
+                };
+                assert.equal(
+                  classifySubscriberBucket(row).bucket,
+                  sqlOracle(row),
+                  `status=${subscriptionStatus} tier=${tier} reason=${paymentGraceReason} `
+                    + `sub=${stripeSubscriptionId} paidSub=${lastPaidSubscriptionId} paidAt=${lastPaidInvoiceAt} `
+                    + `freeSub=${freeFirstPeriodSubscriptionId}`,
+                );
+              }
             }
           }
         }
       }
     }
   }
+});
+
+// The oracle above is a transcription, and a transcription can share the slip
+// it should catch: in SQL `x = NULL` is never true, which `===` does not mimic.
+// So this also runs the chart's CASE itself, read out of core/monitoring.ts, on
+// SQLite over the same grid.
+test('the chart SQL itself, run on SQLite, agrees with the classifier', () => {
+  const src = fs.readFileSync(new URL('../core/monitoring.ts', import.meta.url), 'utf8');
+  const fn = src.slice(src.indexOf('function currentPayingCounts'));
+  const caseExpr = fn.slice(fn.indexOf('CASE'), fn.indexOf('END AS bucket') + 'END'.length);
+  const where = fn.slice(fn.indexOf('WHERE tier IN'), fn.indexOf('GROUP BY bucket'));
+  assert.ok(
+    caseExpr.startsWith('CASE') && caseExpr.endsWith('END') && where.startsWith('WHERE'),
+    'the Total Subscribers query was not found in core/monitoring.ts',
+  );
+
+  const db = new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE users (
+    id INTEGER PRIMARY KEY,
+    subscription_status TEXT, tier TEXT, payment_grace_reason TEXT,
+    stripe_subscription_id TEXT, last_paid_subscription_id TEXT, last_paid_invoice_at TEXT,
+    free_first_period_subscription_id TEXT
+  )`);
+  const insert = db.prepare('INSERT INTO users VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+  const grid: SubscriberBucketInput[] = [];
+  for (const subscriptionStatus of STATUSES) {
+    for (const tier of TIERS) {
+      for (const paymentGraceReason of REASONS) {
+        for (const stripeSubscriptionId of CURRENT_SUBS) {
+          for (const lastPaidSubscriptionId of PAID_SUBS) {
+            for (const lastPaidInvoiceAt of PAID_ATS) {
+              for (const freeFirstPeriodSubscriptionId of FREE_SUBS) {
+                grid.push({
+                  subscriptionStatus,
+                  tier,
+                  paymentGraceReason,
+                  stripeSubscriptionId,
+                  lastPaidSubscriptionId,
+                  lastPaidInvoiceAt,
+                  freeFirstPeriodSubscriptionId,
+                });
+                insert.run(
+                  grid.length,
+                  subscriptionStatus,
+                  tier,
+                  paymentGraceReason,
+                  stripeSubscriptionId,
+                  lastPaidSubscriptionId,
+                  lastPaidInvoiceAt,
+                  freeFirstPeriodSubscriptionId,
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  const fromSql = new Map(
+    (db.prepare(`SELECT id, ${caseExpr} AS bucket FROM users ${where}`).all() as Array<{ id: number; bucket: string }>)
+      .map((r) => [Number(r.id), String(r.bucket)]),
+  );
+  const CHART_LINE: Record<string, string> = {
+    active: 'fullSubscriber',
+    converting: 'converting',
+    trialing: 'freeTrial',
+    graceTrial: 'trialGrace',
+  };
+  grid.forEach((row, i) => {
+    const line = fromSql.get(i + 1);
+    assert.equal(
+      classifySubscriberBucket(row).bucket,
+      line ? CHART_LINE[line] : 'notCounted',
+      JSON.stringify(row),
+    );
+  });
 });
 
 // ── The pointer rule ───────────────────────────────────────────────────────
@@ -223,6 +349,7 @@ test('and becomes a Full Subscriber when that subscription is charged', () => {
     stripeSubscriptionId: 'sub_current',
     lastPaidSubscriptionId: 'sub_current',
     lastPaidInvoiceAt: '2026-09-15T12:44:36.348Z',
+    freeFirstPeriodSubscriptionId: null,
   });
   assert.equal(v.bucket, 'fullSubscriber');
   assert.match(v.why, /2026-09-15T12:44:36/);
@@ -329,6 +456,92 @@ test('legacy tier ids fold like currentTierCounts', () => {
     }).bucket,
     'trialGrace',
   );
+});
+
+// ── Free first periods ─────────────────────────────────────────────────────
+// A plan paid up front whose first period a discount covered: the refer-a-friend
+// first month free, or a 100%-off code. omnibutkucherva's subscription on
+// 2026-12-02 opened on a $0 invoice with no trial, and the first real $59 charge
+// is due a month later. `active` with nothing paid, it sat on Converting (a
+// charge in flight) for the whole month, and the ledger's fallback window then
+// booked it as a paying conversion two days in, with no money ever taken.
+
+test('a free first period counts as Free Trial, not Converting', () => {
+  const v = classifySubscriberBucket({
+    subscriptionStatus: 'active',
+    tier: 'pro',
+    paymentGraceReason: null,
+    ...FREE_FIRST_PERIOD_UNPAID,
+  });
+  assert.equal(v.bucket, 'freeTrial');
+  assert.equal(v.label, 'Free Trial');
+  assert.match(v.why, /first period was free/);
+});
+
+test('it becomes a Full Subscriber once its first real charge clears', () => {
+  const v = classifySubscriberBucket({
+    subscriptionStatus: 'active',
+    tier: 'pro',
+    paymentGraceReason: null,
+    ...FREE_FIRST_PERIOD_UNPAID,
+    lastPaidSubscriptionId: 'sub_current',
+    lastPaidInvoiceAt: '2027-01-02T16:49:00Z',
+  });
+  assert.equal(v.bucket, 'fullSubscriber');
+});
+
+test('a declined first real charge after a free period reads Trial Grace', () => {
+  // With no trial_end, the webhook files the grace window as a renewal's, and
+  // the renewal rule alone would count a member who never paid as paying.
+  const v = classifySubscriberBucket({
+    subscriptionStatus: 'past_due',
+    tier: 'pro',
+    paymentGraceReason: 'renewal',
+    ...FREE_FIRST_PERIOD_UNPAID,
+  });
+  assert.equal(v.bucket, 'trialGrace');
+  assert.match(v.why, /free first period/);
+});
+
+test('a later renewal decline on that subscription is ordinary dunning', () => {
+  const v = classifySubscriberBucket({
+    subscriptionStatus: 'past_due',
+    tier: 'pro',
+    paymentGraceReason: 'renewal',
+    ...FREE_FIRST_PERIOD_UNPAID,
+    lastPaidSubscriptionId: 'sub_current',
+    lastPaidInvoiceAt: '2027-01-02T16:49:00Z',
+  });
+  assert.equal(v.bucket, 'fullSubscriber');
+});
+
+test('a free period on a PREVIOUS subscription says nothing about this one', () => {
+  const v = classifySubscriberBucket({
+    subscriptionStatus: 'active',
+    tier: 'pro',
+    paymentGraceReason: null,
+    ...NEVER_PAID,
+    freeFirstPeriodSubscriptionId: 'sub_previous',
+  });
+  assert.equal(v.bucket, 'converting');
+});
+
+test('a free-period member who clicked Cancel stays on Free Trial; a paused one is off the chart', () => {
+  const canceling = classifySubscriberBucket({
+    subscriptionStatus: 'active',
+    tier: 'pro',
+    paymentGraceReason: null,
+    cancelAtPeriodEnd: true,
+    ...FREE_FIRST_PERIOD_UNPAID,
+  });
+  assert.equal(canceling.bucket, 'freeTrial');
+  const paused = classifySubscriberBucket({
+    subscriptionStatus: 'active',
+    tier: 'public',
+    paymentGraceReason: null,
+    ...FREE_FIRST_PERIOD_UNPAID,
+  });
+  assert.equal(paused.bucket, 'notCounted');
 });
 
 // ── The ledger ─────────────────────────────────────────────────────────────
@@ -1361,4 +1574,114 @@ test('a Cancel clicked during a no-card trial is still reported as the Cancel', 
   );
   assert.equal(rows[0].kind, 'accessEnded');
   assert.match(rows[0].detail, /^Scheduled cancellation took effect/);
+});
+
+// ── Free first periods in the ledger ───────────────────────────────────────
+// Its $0 opening invoice is never a payment, so on the streams a free first
+// period looks like a conversion charge in flight, and nothing resolves it for
+// a month: the fallback window called it paid two days in.
+
+const FREE_SUB = 'sub_free';
+const FREE_START = '2026-12-02T15:49:08.729Z';
+const FREE_RENEWAL = '2027-01-02T15:49:08.000Z';
+const FREE = { freeFirstPeriods: [FREE_SUB] };
+const freeSync = (over: Partial<LedgerSyncEvent> & { at: string }) => sync({ subId: FREE_SUB, ...over });
+const freePayment = (at: string) => payment({ subId: FREE_SUB, at, billingReason: 'subscription_cycle' });
+// omnibutkucherva's two `active` syncs, a second apart.
+const FREE_SIGNUP = [freeSync({ at: FREE_START }), freeSync({ at: '2026-12-02T15:49:09.491Z' })];
+
+test('omnibutkucherva: a free first month is booked as such, not as a conversion', () => {
+  const nowMs = Date.parse('2026-12-04T16:00:00Z'); // past the two-day fallback
+  // Without the pointer: the rows the admin page showed.
+  const before = buildSubscriberLedger(FREE_SIGNUP, [], [], [], nowMs);
+  assert.deepEqual(before.map((r) => r.kind), ['converted', 'conversionPending']);
+  assert.match(before[0].detail, /never reported as failed/);
+
+  const rows = buildSubscriberLedger(FREE_SIGNUP, [], [], [], nowMs, FREE);
+  assert.deepEqual(rows.map((r) => r.kind), ['freePeriodStarted']);
+  assert.equal(rows[0].freeTrialDelta, 1);
+  assert.equal(rows[0].convertingDelta, 0);
+  assert.equal(rows[0].fullSubscriberDelta, 0);
+  assert.match(rows[0].detail, /first period free/);
+  assert.equal(ledgerKindLabel('freePeriodStarted'), 'First period free');
+});
+
+test('the first real charge after the free month books the conversion', () => {
+  const rows = buildSubscriberLedger(
+    // The renewal sync an hour before the charge changes nothing on its own.
+    [...FREE_SIGNUP, freeSync({ at: FREE_RENEWAL })],
+    [],
+    [freePayment('2027-01-02T16:49:10.000Z')],
+    [],
+    Date.parse('2027-01-10T00:00:00Z'),
+    FREE,
+  );
+  assert.deepEqual(rows.map((r) => r.kind), ['converted', 'freePeriodStarted']);
+  assert.equal(rows[0].fullSubscriberDelta, 1);
+  assert.equal(rows[0].freeTrialDelta, -1);
+  assert.match(rows[0].detail, /first real payment after a free first period/);
+  const net = summarizeLedger(rows);
+  assert.equal(net.fullSubscriber, 1);
+  assert.equal(net.freeTrial, 0);
+  assert.equal(net.converting, 0);
+});
+
+test('a declined first real charge is Trial Grace, and its retry books one recovery whichever event lands first', () => {
+  const declined = [
+    ...FREE_SIGNUP,
+    freeSync({ at: FREE_RENEWAL }),
+    freeSync({ at: '2027-01-02T16:49:12.000Z', status: 'past_due' }),
+  ];
+  // Stripe sends the retry's invoice.paid and the past_due -> active sync in no
+  // fixed order; the second lands within seconds of the first.
+  for (const [label, syncAt, paidAt] of [
+    ['sync first', '2027-01-05T16:49:12.000Z', '2027-01-05T16:49:13.000Z'],
+    ['payment first', '2027-01-05T16:49:13.000Z', '2027-01-05T16:49:12.000Z'],
+  ] as const) {
+    const rows = buildSubscriberLedger(
+      [...declined, freeSync({ at: syncAt })],
+      [],
+      [freePayment(paidAt)],
+      [],
+      Date.parse('2027-01-10T00:00:00Z'),
+      FREE,
+    );
+    assert.deepEqual(rows.map((r) => r.kind), ['recovered', 'trialChargeDeclined', 'freePeriodStarted'], label);
+    assert.equal(rows[1].trialGraceDelta, 1, label);
+    assert.equal(rows[1].freeTrialDelta, -1, label);
+    assert.equal(rows[1].paymentFailure, true, label);
+    assert.match(rows[1].detail, /first real charge after a free first period was declined/, label);
+    assert.equal(rows[0].fullSubscriberDelta, 1, label);
+    assert.equal(rows[0].trialGraceDelta, -1, label);
+  }
+});
+
+test('a Cancel during the free month says nothing was ever charged', () => {
+  const rows = buildSubscriberLedger(
+    [...FREE_SIGNUP, freeSync({ at: '2026-12-10T12:00:00Z', cancelAtPeriodEnd: true })],
+    [{ subId: FREE_SUB, userId: 'u1', email: 'a@example.com', at: FREE_RENEWAL }],
+    [],
+    [],
+    Date.parse('2027-01-10T00:00:00Z'),
+    FREE,
+  );
+  assert.deepEqual(rows.map((r) => r.kind), ['accessEnded', 'cancelScheduledTrial', 'freePeriodStarted']);
+  assert.match(rows[1].detail, /during the free first period/);
+  assert.match(rows[0].detail, /^Scheduled cancellation took effect/);
+  assert.equal(rows[0].freeTrialDelta, -1);
+  assert.equal(rows[0].paymentFailure, false);
+});
+
+test('a free month that lapses without a cancel or a decline says so', () => {
+  const rows = buildSubscriberLedger(
+    [...FREE_SIGNUP, freeSync({ at: '2026-12-20T12:00:00Z', status: 'canceled', tier: 'public' })],
+    [],
+    [],
+    [],
+    Date.parse('2027-01-10T00:00:00Z'),
+    FREE,
+  );
+  assert.equal(rows[0].kind, 'accessEnded');
+  assert.match(rows[0].detail, /during the free first period, before anything was charged/);
+  assert.equal(rows[0].freeTrialDelta, -1);
 });

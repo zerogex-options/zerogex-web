@@ -94,7 +94,7 @@ import {
   isWithinTrialConversionWindow,
 } from '@/core/trialDunning';
 import { subscriptionPaidAt } from '@/core/subscriberBucket';
-import { acceptsSubscriptionPaymentStamp } from '@/core/subscriptionPayments';
+import { acceptsSubscriptionPaymentStamp, isFreeFirstPeriodInvoice } from '@/core/subscriptionPayments';
 import { derivePauseState } from '@/core/subscriptionPause';
 import { classifyPaymentSetup, paymentSetupGateApplies } from '@/core/paymentSetup';
 import { formatCancellationReasonSuffix } from '@/core/cancellationReason';
@@ -1850,6 +1850,46 @@ function stampSubscriptionPayment(
     .run(subId, paidAtIso || now, now, user.id);
 }
 
+// A subscription that opened on a $0 invoice WITHOUT a trial: a discount covered
+// its whole first period — the refer-a-friend first month free on a plan paid up
+// front, or a 100%-off promotion code. Pointed at by
+// users.free_first_period_subscription_id, so the admin headcount
+// (core/subscriberBucket) counts the member with the free trials until a real
+// charge clears, rather than on Converting — a charge in flight — for the whole
+// free month, and then on Full Subscriber with no money ever taken.
+//
+// Told apart from a trial's opening invoice by the subtotal
+// (isFreeFirstPeriodInvoice). Order-independent like last_paid_subscription_id:
+// a pointer compared at read time, so it does not matter whether this lands
+// before customer.subscription.created does. Monitoring only — nothing in
+// billing or access reads it — so a failure is logged and swallowed rather than
+// allowed to fail the webhook.
+function recordFreeFirstPeriod(invoice: Stripe.Invoice, customerId: string, subId: string): void {
+  if (
+    !isFreeFirstPeriodInvoice({
+      billingReason: invoice.billing_reason ?? null,
+      amountPaid: invoice.amount_paid,
+      subtotal: invoice.subtotal,
+    })
+  ) {
+    return;
+  }
+  try {
+    const user = findUserByCustomerId(customerId);
+    if (!user) return;
+    const now = nowIso();
+    getDb()
+      .prepare(`UPDATE users SET free_first_period_subscription_id = ?, updated_at = ? WHERE id = ?`)
+      .run(subId, now, user.id);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'free first period stamp failed';
+    logAudit({
+      type: 'free_first_period_stamp_error',
+      message: `Free first period on sub ${subId} (invoice ${invoice.id}) not recorded: ${message}`,
+    });
+  }
+}
+
 // Stamp the instant this member's FIRST subscription invoice was actually paid,
 // and report the conversion to the funnel from there.
 //
@@ -1861,11 +1901,14 @@ function stampSubscriptionPayment(
 // the funnel event, the ad-platform purchase conversion — has to key off a paid
 // invoice instead, or it counts the trials that are about to decline.
 //
-// Which invoices count: any paid SUBSCRIPTION invoice except the $0 one Stripe
-// raises to open a trial. A conversion invoice fully covered by a banked referral
-// credit settles at $0 and still counts — the month was bought, just not with the
-// member's card — while a no-trial signup's first invoice always carries a real
-// amount, so the amount test only ever excludes the trial-opening invoice.
+// Which invoices count: any paid SUBSCRIPTION invoice except a $0 one that opens
+// the subscription. That is the invoice Stripe raises to open a trial, and also
+// the first invoice of a plan paid up front when a discount covers the whole
+// first period (the refer-a-friend first month free, a 100%-off code): no money
+// moved on either, and the second is recorded separately as a free first period
+// (recordFreeFirstPeriod above). A conversion invoice fully covered by a banked
+// referral credit settles at $0 and still counts — the month was bought, just
+// not with the member's card.
 //
 // The CAS UPDATE (NULL -> stamp) makes this exactly-once per account no matter
 // how many renewals land or how often Stripe redelivers, which is also what
@@ -1879,7 +1922,10 @@ async function maybeStampFirstPayment(invoice: Stripe.Invoice): Promise<void> {
   if (!subId) return; // a one-off invoice, not a subscription payment
 
   const billingReason = invoice.billing_reason ?? null;
-  if (billingReason === 'subscription_create' && invoice.amount_paid === 0) return;
+  if (billingReason === 'subscription_create' && invoice.amount_paid === 0) {
+    recordFreeFirstPeriod(invoice, customerId, subId);
+    return;
+  }
 
   const user = findUserByCustomerId(customerId);
   if (!user) return;

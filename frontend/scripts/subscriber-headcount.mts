@@ -15,6 +15,11 @@
 //                      no payment has cleared yet. Was folded into Full
 //                      Subscriber before the first_payment_at split, so a member
 //                      here is a -1 against the old number that is CORRECT.
+//   • Free first period — `active` with nothing charged because a discount
+//                      covered the whole first period (a referral month or a
+//                      100%-off code on a plan paid up front). Counted on Free
+//                      Trial until the first real charge clears; also a correct
+//                      -1 against the old Full Subscriber number.
 //   • Paused         — subscription_status 'active' with tier 'public': the
 //                      pause-instead-of-cancel retention lever. Stripe keeps the
 //                      sub active; the webhook grants no access. Also counted as
@@ -75,7 +80,8 @@ subscription-carrying account it does not count, so a headcount move is
 explainable without reading the monitoring SQL.
 
 Options:
-  --names    List the email of every member in the non-counted groups.
+  --names    List the email of every member on Converting or a free first
+             period, and of every member in the non-counted groups.
   -h, --help Show this help.
 
 Reads AUTH_DB_PATH from env or .env.local (default frontend/data/auth.db).
@@ -152,10 +158,19 @@ type HeadcountRow = {
   stripe_subscription_id: string | null;
   last_paid_subscription_id: string | null;
   last_paid_invoice_at: string | null;
+  free_first_period_subscription_id: string | null;
+  current_period_end: string | null;
   cancel_at_period_end: number | null;
   stripe_price_id: string | null;
   paused_until: string | null;
 };
+
+// Newer than the payment pointer, and NOT refused when missing: before it
+// exists nobody is recorded on a free first period, which is exactly how the
+// chart reads such a database too (they show on Converting).
+const freeFirstPeriodCol = userCols.has('free_first_period_subscription_id')
+  ? 'free_first_period_subscription_id'
+  : 'NULL AS free_first_period_subscription_id';
 
 type CountedBucket = 'fullSubscriber' | 'converting' | 'freeTrial' | 'trialGrace';
 
@@ -166,6 +181,7 @@ const rows = db
   .prepare(
     `SELECT email, tier, subscription_status, payment_grace_reason, first_payment_at,
             stripe_subscription_id, last_paid_subscription_id, last_paid_invoice_at,
+            ${freeFirstPeriodCol}, current_period_end,
             cancel_at_period_end, stripe_price_id, paused_until
        FROM users
       WHERE subscription_status IS NOT NULL
@@ -195,6 +211,7 @@ for (const r of rows) {
     stripeSubscriptionId: r.stripe_subscription_id,
     lastPaidSubscriptionId: r.last_paid_subscription_id,
     lastPaidInvoiceAt: r.last_paid_invoice_at,
+    freeFirstPeriodSubscriptionId: r.free_first_period_subscription_id,
   });
   if (verdict.bucket !== 'notCounted') {
     buckets[verdict.bucket].push(r);
@@ -231,8 +248,8 @@ console.log('Total Subscribers — what the chart draws');
 console.log('────────────────────────────────────────');
 console.log(`${n(buckets.fullSubscriber)}  Full Subscriber   a payment of theirs has cleared`);
 console.log(`${n(buckets.converting)}  Converting        invoice raised, charge not yet cleared`);
-console.log(`${n(buckets.freeTrial)}  Free Trial        trial running, card validated`);
-console.log(`${n(buckets.trialGrace)}  Trial Grace       first charge declined, Stripe retrying`);
+console.log(`${n(buckets.freeTrial)}  Free Trial        trial running, or a free first month — nothing charged yet`);
+console.log(`${n(buckets.trialGrace)}  Trial Grace       first real charge declined, Stripe retrying`);
 console.log(`${String(total).padStart(4)}  TOTAL SUBSCRIBERS`);
 
 console.log('');
@@ -254,19 +271,35 @@ if (!priceTableKnown) {
 // Trial. A paused trialer therefore came off the trial line, not the paying one.
 const pausedFromPaying = notCounted.paused.filter((r) => r.subscription_status === 'active');
 const pausedFromTrial = notCounted.paused.filter((r) => r.subscription_status === 'trialing');
+// A free first period is `active` in Stripe, so the old chart had it on Full
+// Subscriber; so is a declined first charge after one, which is past_due with a
+// renewal's grace reason because there was no trial.
+const freeFirstPeriods = buckets.freeTrial.filter((r) => r.subscription_status !== 'trialing');
+const freePeriodDeclines = buckets.trialGrace.filter((r) => r.payment_grace_reason !== 'trial');
 const oldFull =
   buckets.fullSubscriber.length +
   buckets.converting.length +
+  freeFirstPeriods.length +
+  freePeriodDeclines.length +
   pausedFromPaying.length +
   notCounted.unmappedPrice.length;
 const oldTrial =
-  buckets.freeTrial.length + pausedFromTrial.length + notCounted.setupWithheld.length;
+  buckets.freeTrial.length -
+  freeFirstPeriods.length +
+  pausedFromTrial.length +
+  notCounted.setupWithheld.length;
 console.log('');
 console.log('Reconciliation against the pre-split chart');
 console.log('─────────────────────────────────────────');
 console.log(`  Full Subscriber would previously have read ${oldFull} (now ${buckets.fullSubscriber.length})`);
 if (buckets.converting.length > 0) {
   console.log(`    -${buckets.converting.length}  now on Converting — their charge has not cleared yet`);
+}
+if (freeFirstPeriods.length > 0) {
+  console.log(`    -${freeFirstPeriods.length}  on a free first period — nothing charged yet, now on Free Trial`);
+}
+if (freePeriodDeclines.length > 0) {
+  console.log(`    -${freePeriodDeclines.length}  first real charge after a free period declined — now on Trial Grace`);
 }
 if (pausedFromPaying.length > 0) {
   console.log(`    -${pausedFromPaying.length}  paused — they have no access and are paying nothing`);
@@ -276,12 +309,17 @@ if (notCounted.unmappedPrice.length > 0) {
 }
 if (
   buckets.converting.length === 0 &&
+  freeFirstPeriods.length === 0 &&
+  freePeriodDeclines.length === 0 &&
   pausedFromPaying.length === 0 &&
   notCounted.unmappedPrice.length === 0
 ) {
-  console.log('     (no difference — nothing is mid-conversion, paused, or mispriced right now)');
+  console.log('     (no difference — nothing is mid-conversion, free, paused, or mispriced right now)');
 }
 console.log(`  Free Trial would previously have read ${oldTrial} (now ${buckets.freeTrial.length})`);
+if (freeFirstPeriods.length > 0) {
+  console.log(`    +${freeFirstPeriods.length}  on a free first period — counted here now, not as paying`);
+}
 if (pausedFromTrial.length > 0) {
   console.log(`    -${pausedFromTrial.length}  paused mid-trial — no charge and no access until they resume`);
 }
@@ -317,7 +355,17 @@ if (showNames) {
   };
   console.log('');
   console.log('─────────────────────────────────────────');
-  list('Converting (charge in flight)', buckets.converting);
+  const day = (iso: string | null) => (iso ? iso.slice(0, 10) : '?');
+  list(
+    'Converting (charge in flight)',
+    buckets.converting,
+    (r) => `  ${r.stripe_subscription_id ?? '(no sub)'}  period ends ${day(r.current_period_end)}`,
+  );
+  list(
+    'Free first period (nothing charged yet)',
+    freeFirstPeriods,
+    (r) => `  first charge due ${day(r.current_period_end)}`,
+  );
   list('Paused', notCounted.paused, (r) => (r.paused_until ? `  resumes ${r.paused_until}` : '  (indefinite)'));
   list('Unmapped price', notCounted.unmappedPrice, (r) => `  ${r.stripe_price_id ?? '(none)'}`);
   list('Setup withheld', notCounted.setupWithheld);

@@ -1294,6 +1294,7 @@ function TrialOutcomesCard({
 // — those are the ones worth acting on before they become a departure.
 const LEDGER_TONE: Record<LedgerEventKind, string> = {
   trialStarted: ROW_COLORS.signups,
+  freePeriodStarted: ROW_COLORS.signups,
   conversionPending: CONVERTING_COLOR,
   converted: CONVEYOR_COLORS.running,
   orphanRecovered: CONVEYOR_COLORS.running,
@@ -3664,7 +3665,8 @@ type TotalSubscribersChartCardProps = {
 
 // Subscribers with access, split into Full Subscriber (a payment of theirs has
 // actually cleared, plus established payers riding out a renewal-failure grace
-// window), Free Trial (trialing), Converting, and Trial Grace.
+// window), Free Trial (trialing, or inside a free first period with nothing
+// charged yet), Converting, and Trial Grace.
 //
 // The two upper bands are the trial→paid step, which is not instant: Stripe
 // raises the first invoice and flips the subscription to `active` about an hour
@@ -3680,8 +3682,10 @@ function TotalSubscribersChartCard({ data, projection, cardBg, axisStroke, muted
   const graceTrialColor = '#ffd380';
   const convertingTitle =
     'Free trial ended and Stripe raised the first subscription invoice, flipping the subscription to active — but it attempts the charge about an hour later, so no payment has cleared yet. These become Full Subscribers when it does, or Trial Grace when the card is declined. A plan paid up front at checkout passes through here for a moment only, while its payment is recorded.';
+  const freeTrialTitle =
+    'On a free trial, or inside a free first period: a plan paid up front whose first period a discount covered (a referral month or a 100%-off code), so nothing has been charged yet. Both become Full Subscribers when their first real charge clears.';
   const graceTrialTitle =
-    'Free trial ended, the first subscription charge failed, and access is retained during the bounded payment-recovery grace window while Stripe retries the card.';
+    'Free trial (or free first period) ended, the first real charge failed, and access is retained during the bounded payment-recovery grace window while Stripe retries the card.';
   const projectedColor = '#2c8c6a';
   const latest =
     data.length > 0 ? data[data.length - 1] : { paying: 0, converting: 0, trialing: 0, graceTrial: 0 };
@@ -3714,7 +3718,7 @@ function TotalSubscribersChartCard({ data, projection, cardBg, axisStroke, muted
         <h3 className="zg-h3" style={{ color: axisStroke }}>Total Subscribers</h3>
         <div className="flex items-center gap-4 text-xs" style={{ color: mutedText }}>
           <span><span style={{ color: payingColor }}>●</span> Full Subscriber: {latest.paying.toLocaleString()}</span>
-          <span><span style={{ color: trialingColor }}>●</span> Free Trial: {latest.trialing.toLocaleString()}</span>
+          <span title={freeTrialTitle}><span style={{ color: trialingColor }}>●</span> Free Trial: {latest.trialing.toLocaleString()}</span>
           <span title={convertingTitle}><span style={{ color: convertingColor }}>●</span> Converting: {latest.converting.toLocaleString()}</span>
           <span title={graceTrialTitle}><span style={{ color: graceTrialColor }}>●</span> Trial Grace: {latest.graceTrial.toLocaleString()}</span>
           <span>Total Subscribers: {totalSubscribers.toLocaleString()}</span>

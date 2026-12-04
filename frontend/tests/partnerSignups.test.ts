@@ -18,6 +18,7 @@ function member(overrides: Partial<PartnerSignupInput> = {}): PartnerSignupInput
     stripeSubscriptionId: null,
     lastPaidSubscriptionId: null,
     lastPaidInvoiceAt: null,
+    freeFirstPeriodSubscriptionId: null,
     ...overrides,
   };
 }
@@ -52,6 +53,20 @@ test('a trial is not paying', () => {
   assert.deepEqual(
     partnerSignupStatus(
       member({ tier: 'basic', subscriptionStatus: 'trialing', stripeSubscriptionId: 'sub_1' }),
+    ),
+    { label: 'Free Trial', paying: false },
+  );
+});
+
+test('a free first month is not paying, and is not a charge in flight either', () => {
+  assert.deepEqual(
+    partnerSignupStatus(
+      member({
+        ...PAID,
+        lastPaidSubscriptionId: null,
+        lastPaidInvoiceAt: null,
+        freeFirstPeriodSubscriptionId: 'sub_1',
+      }),
     ),
     { label: 'Free Trial', paying: false },
   );

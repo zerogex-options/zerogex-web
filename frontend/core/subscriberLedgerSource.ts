@@ -287,13 +287,39 @@ export function readSubscriberLedgerRows(
   }
 
   const noCardTrials = readNoCardTrials(db);
+  const freeFirstPeriods = readFreeFirstPeriods(db);
 
   return buildSubscriberLedger(syncs, deletes, payments, recoveries, nowMs, {
     declines,
     refunds,
     trialSwitches,
     noCardTrials,
+    freeFirstPeriods,
   });
+}
+
+// Every subscription that opened on a free first period (a referral month or a
+// 100%-off code on a plan paid up front), read off the same users column the
+// headcount chart reads, so the ledger and the chart cannot disagree about where
+// such a member is counted. One per member: the column holds the latest, so an
+// earlier free period of a member who has had two reads as an ordinary paid
+// signup. Rare, and only ever a historical row.
+//
+// Same migration caveat as readNoCardTrials below: a database the app has not
+// migrated yet has no free periods recorded, which reads as none.
+function readFreeFirstPeriods(db: DatabaseSync): string[] {
+  const columns = new Set(
+    (db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>).map((c) => c.name),
+  );
+  if (!columns.has('free_first_period_subscription_id')) return [];
+  const rows = db
+    .prepare(
+      `SELECT free_first_period_subscription_id AS subId
+         FROM users
+        WHERE free_first_period_subscription_id IS NOT NULL`,
+    )
+    .all() as Array<{ subId: string }>;
+  return rows.map((row) => row.subId);
 }
 
 // Every subscription that started as a free trial without a card, and whether a

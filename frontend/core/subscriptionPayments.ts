@@ -36,10 +36,13 @@ export const SUBSCRIPTION_PAYMENT_AUDIT_TYPES = [
   'stripe_invoice_paid',
 ] as const;
 
-// The $0 invoice Stripe raises and settles the instant a trial starts. It is a
-// genuinely paid invoice on the subscription, but no money moved and the trial
-// has not converted, so it must never count as that subscription's first
-// payment. Getting this wrong is not cosmetic:
+// The $0 invoice that OPENS a subscription. Stripe raises and settles one the
+// instant a trial starts, and a plan paid up front opens on one too when a
+// discount covers its whole first period (the refer-a-friend first month free,
+// a 100%-off promotion code). Either way it is a genuinely paid invoice on the
+// subscription, but no money moved and nothing has converted, so it must never
+// count as that subscription's first payment. Getting this wrong is not
+// cosmetic:
 //   • the ledger would see every trial as paid on day one, classify the
 //     trial->paid step straight to Full Subscriber, and the Converting band
 //     would disappear from it entirely — reinstating the sawtooth that band
@@ -49,11 +52,12 @@ export const SUBSCRIPTION_PAYMENT_AUDIT_TYPES = [
 // Same rule and same reason as maybeStampFirstPayment in the Stripe webhook
 // route, which excludes it before ever writing a stripe_first_payment row.
 //
-// A no-trial signup's `subscription_create` invoice always carries a real
-// amount, so this only ever matches the trial-opening one. An amount that does
-// not parse is deliberately NOT excluded: under-reporting a real payment parks a
-// paying member on Converting, which is the worse of the two failures.
-function isTrialOpeningInvoice(message: string): boolean {
+// The audit row carries no subtotal, so it cannot say which of the two opened
+// the subscription; whether the subscription ever synced `trialing` does (see
+// freeFirstPeriodsFromAudit). An amount that does not parse is deliberately NOT
+// excluded: under-reporting a real payment parks a paying member on Converting,
+// which is the worse of the two failures.
+function isZeroOpeningInvoice(message: string): boolean {
   if (!/\bbilling_reason=subscription_create\b/.test(message)) return false;
   const amount = message.match(/\bamount=(\d+)\b/)?.[1];
   return amount != null && Number(amount) === 0;
@@ -69,7 +73,58 @@ export function isSubscriptionPaymentEvidence(type: string, message: string): bo
   // trial-opening exclusion before it stamps.
   if (type === 'stripe_first_payment') return true;
   if (type !== 'stripe_invoice_paid') return false;
-  return !isTrialOpeningInvoice(message);
+  return !isZeroOpeningInvoice(message);
+}
+
+/**
+ * Whether a paid invoice opens a FREE FIRST PERIOD: a subscription's first
+ * invoice, settled at $0 although it billed the plan's price, because a discount
+ * (the refer-a-friend first month free on a plan paid up front, a 100%-off
+ * promotion code) or an account credit covered all of it.
+ *
+ * Told apart from the $0 invoice that opens a TRIAL by its subtotal: a trial's
+ * opening invoice bills a $0 trial line, so its subtotal is zero too. Nothing
+ * was paid in either case (isSubscriptionPaymentEvidence agrees); what this
+ * decides is where the member is counted until something is — see
+ * freeFirstPeriodSubscriptionId in core/subscriberBucket.ts. A subtotal that is
+ * missing reads as no, which leaves the member on Converting as before.
+ */
+export function isFreeFirstPeriodInvoice(input: {
+  billingReason: string | null;
+  amountPaid: number | null | undefined;
+  subtotal: number | null | undefined;
+}): boolean {
+  if (input.billingReason !== 'subscription_create') return false;
+  if (input.amountPaid !== 0) return false;
+  return typeof input.subtotal === 'number' && input.subtotal > 0;
+}
+
+/**
+ * The same fact recovered from the audit trail, for subscriptions that opened
+ * before the webhook recorded it: every subscription whose `stripe_invoice_paid`
+ * rows include a $0 opening invoice and which never synced `trialing`, with the
+ * member it belongs to. Oldest first, as the rows were given, so a caller
+ * stamping one value per member leaves the latest in place.
+ *
+ * `trialedSubIds` is every subscription seen `trialing` on the sync stream: the
+ * opening invoice of a trial looks exactly like a free first period's on the
+ * audit trail, and that is what separates them.
+ */
+export function freeFirstPeriodsFromAudit(
+  invoiceRows: ReadonlyArray<{ userId: string | null; type: string; message: string }>,
+  trialedSubIds: ReadonlySet<string>,
+): Array<{ userId: string; subId: string }> {
+  const out: Array<{ userId: string; subId: string }> = [];
+  for (const row of invoiceRows) {
+    if (row.type !== 'stripe_invoice_paid' || !row.userId) continue;
+    if (!isZeroOpeningInvoice(row.message)) continue;
+    // Anchored on the writer's own phrase rather than the first sub_ token, the
+    // same care parseRecoveredSubId takes in core/subscriberLedgerSource.ts.
+    const subId = row.message.match(/\bpaid for sub (sub_[A-Za-z0-9]+)/)?.[1];
+    if (!subId || trialedSubIds.has(subId)) continue;
+    out.push({ userId: row.userId, subId });
+  }
+  return out;
 }
 
 /**

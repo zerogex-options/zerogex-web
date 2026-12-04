@@ -21,6 +21,9 @@ export type PartnerSignupInput = {
   stripeSubscriptionId: string | null;
   lastPaidSubscriptionId: string | null;
   lastPaidInvoiceAt: string | null;
+  // users.free_first_period_subscription_id: the subscription opened on a free
+  // first period (a referral month or a 100%-off code), if any.
+  freeFirstPeriodSubscriptionId: string | null;
 };
 
 export type PartnerSignupStatus = {
@@ -40,6 +43,7 @@ export function partnerSignupStatus(input: PartnerSignupInput): PartnerSignupSta
     stripeSubscriptionId: input.stripeSubscriptionId,
     lastPaidSubscriptionId: input.lastPaidSubscriptionId,
     lastPaidInvoiceAt: input.lastPaidInvoiceAt,
+    freeFirstPeriodSubscriptionId: input.freeFirstPeriodSubscriptionId,
   });
   if (verdict.bucket !== 'notCounted') {
     return {

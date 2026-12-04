@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   acceptsSubscriptionPaymentStamp,
+  freeFirstPeriodsFromAudit,
+  isFreeFirstPeriodInvoice,
   isPaidUpFrontSignup,
   isSubscriptionPaymentEvidence,
   SUBSCRIPTION_PAYMENT_AUDIT_TYPES,
@@ -289,4 +291,60 @@ test('an amount that does not parse is not claimed as a sale', () => {
     isPaidUpFrontSignup('stripe_invoice_paid', 'Invoice in_1 paid for sub sub_1 amount=unknown billing_reason=subscription_create'),
     false,
   );
+});
+
+// ── Free first periods ─────────────────────────────────────────────────────
+// A plan paid up front whose first period a discount covered (the refer-a-friend
+// first month free, a 100%-off code) opens on a $0 invoice exactly like a trial
+// does. Neither is a payment; what differs is where the member is counted until
+// one clears, so the two have to be told apart.
+
+test('a $0 opening invoice that billed the full price is a free first period', () => {
+  // omnibutkucherva's invoice: $59 billed, 100% off, $0 paid.
+  assert.equal(
+    isFreeFirstPeriodInvoice({ billingReason: 'subscription_create', amountPaid: 0, subtotal: 5900 }),
+    true,
+  );
+});
+
+test("a trial's $0 opening invoice is not, nor is anything that took money", () => {
+  // A trial bills a $0 trial line, so its subtotal is zero too.
+  assert.equal(
+    isFreeFirstPeriodInvoice({ billingReason: 'subscription_create', amountPaid: 0, subtotal: 0 }),
+    false,
+  );
+  // Paid up front for real.
+  assert.equal(
+    isFreeFirstPeriodInvoice({ billingReason: 'subscription_create', amountPaid: 5900, subtotal: 5900 }),
+    false,
+  );
+  // A renewal settled at $0 by a banked credit is a bought month, not an opening.
+  assert.equal(
+    isFreeFirstPeriodInvoice({ billingReason: 'subscription_cycle', amountPaid: 0, subtotal: 5900 }),
+    false,
+  );
+  // No subtotal to go by: say no, which leaves the member where they were.
+  assert.equal(
+    isFreeFirstPeriodInvoice({ billingReason: 'subscription_create', amountPaid: 0, subtotal: null }),
+    false,
+  );
+});
+
+test('the audit trail recovers free first periods, and leaves trials out', () => {
+  const rows = [
+    // A referral month: $0 opening, the subscription never synced `trialing`.
+    { userId: 'u_free', type: 'stripe_invoice_paid', message: invoicePaid({ sub: 'sub_free', amount: 0, reason: 'subscription_create' }) },
+    // A trial's opening invoice reads exactly the same on the audit trail.
+    { userId: 'u_trial', type: 'stripe_invoice_paid', message: invoicePaid({ sub: 'sub_trial', amount: 0, reason: 'subscription_create' }) },
+    // Paid up front for real.
+    { userId: 'u_paid', type: 'stripe_invoice_paid', message: invoicePaid({ sub: 'sub_paid', amount: 5900, reason: 'subscription_create' }) },
+    // A renewal settled at $0.
+    { userId: 'u_cycle', type: 'stripe_invoice_paid', message: invoicePaid({ sub: 'sub_cycle', amount: 0, reason: 'subscription_cycle' }) },
+    // No member on the row, or not an invoice row at all.
+    { userId: null, type: 'stripe_invoice_paid', message: invoicePaid({ sub: 'sub_orphan', amount: 0, reason: 'subscription_create' }) },
+    { userId: 'u_sync', type: 'stripe_subscription_sync', message: 'Subscription sub_sync status=active tier=pro amount=0 billing_reason=subscription_create' },
+  ];
+  assert.deepEqual(freeFirstPeriodsFromAudit(rows, new Set(['sub_trial'])), [
+    { userId: 'u_free', subId: 'sub_free' },
+  ]);
 });

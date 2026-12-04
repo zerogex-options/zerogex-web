@@ -790,13 +790,23 @@ function currentTierCounts(): { basic: number; pro: number; public: number } {
 //   trialing   — free-trial window still running. Usually with a card on file,
 //                but not for a trial that started without one
 //                (core/noCardTrial.ts), which Stripe cancels at its end unless
-//                a card is added first.
+//                a card is added first. Also a FREE FIRST PERIOD not yet ended
+//                in a payment: a subscription that opened on a $0 invoice with
+//                no trial (users.free_first_period_subscription_id — the
+//                refer-a-friend first month free on a plan paid up front, or a
+//                100%-off code). Stripe calls it `active`, but nothing has been
+//                paid and nothing is in flight; on `converting` it sat for the
+//                whole free month.
 //   graceTrial — the trial lapsed, the first conversion charge was DECLINED, and
 //                the member is inside the same bounded grace window
 //                (payment_grace_reason='trial'). Broken out of `active` because
 //                they have never actually completed a payment: they are neither a
 //                full subscriber nor still on trial, and the bucket sizes the
-//                revenue at risk at the trial→paid step specifically.
+//                revenue at risk at the trial→paid step specifically. A free
+//                first period's first real charge failing lands here too: the
+//                webhook files it as 'renewal' (there is no trial_end to read),
+//                so it is recognized by nothing ever having cleared on the
+//                subscription instead.
 //
 // EVERY line is gated on a paid tier, exactly as accumulateSubscriptionFlow
 // books its adds and losses, which is what makes the two reconcile by
@@ -812,7 +822,11 @@ function currentTierCounts(): { basic: number; pro: number; public: number } {
 // A past_due row with no recorded reason (a window opened before the reason
 // column existed) counts as `active`, exactly as every past_due grace row did
 // before the split, so no history is retroactively re-attributed. So does a
-// past_due row with no payment on record: reaching a renewal means they paid.
+// past_due row with no payment on record: reaching a renewal means they paid —
+// except after a free first period, the one way to reach a renewal without.
+//
+// Mirrored row for row by classifySubscriberBucket (core/subscriberBucket.ts);
+// tests/subscriberBucket.test.ts reproduces this CASE as its oracle.
 function currentPayingCounts(): {
   active: number;
   converting: number;
@@ -825,7 +839,18 @@ function currentPayingCounts(): {
         `SELECT
            CASE
              WHEN subscription_status = 'trialing' THEN 'trialing'
-             WHEN subscription_status = 'past_due' AND payment_grace_reason = 'trial' THEN 'graceTrial'
+             WHEN subscription_status = 'past_due'
+                  AND (payment_grace_reason = 'trial'
+                       OR (free_first_period_subscription_id = stripe_subscription_id
+                           AND (last_paid_subscription_id IS NULL
+                                OR last_paid_subscription_id <> stripe_subscription_id
+                                OR last_paid_invoice_at IS NULL))) THEN 'graceTrial'
+             WHEN subscription_status = 'active'
+                  AND (last_paid_subscription_id IS NULL
+                       OR stripe_subscription_id IS NULL
+                       OR last_paid_subscription_id <> stripe_subscription_id
+                       OR last_paid_invoice_at IS NULL)
+                  AND free_first_period_subscription_id = stripe_subscription_id THEN 'trialing'
              WHEN subscription_status = 'active'
                   AND (last_paid_subscription_id IS NULL
                        OR stripe_subscription_id IS NULL
@@ -1680,6 +1705,9 @@ type ConveyorUserRow = {
   // started without a card, and when a card was added to it, if one was.
   noCardSubId: string | null;
   noCardCardAddedAt: string | null;
+  // The subscription whose first period was free, if any — read only so the
+  // chart's own rule decides who is paying (see isScheduledDeparture below).
+  freeFirstPeriodSubId: string | null;
 };
 
 // One conveyor read, UNTRUNCATED, as everything downstream needs it.
@@ -1741,7 +1769,8 @@ function readConveyorParts(now: Date): ConveyorParts {
                        AND founding_lifetime_applied_at IS NULL
                      THEN 1 ELSE 0 END AS founding,
                 no_card_trial_subscription_id AS noCardSubId,
-                no_card_trial_card_added_at AS noCardCardAddedAt
+                no_card_trial_card_added_at AS noCardCardAddedAt,
+                free_first_period_subscription_id AS freeFirstPeriodSubId
            FROM users
           WHERE deleted_at IS NULL
             AND (subscription_status = 'trialing'
@@ -1853,6 +1882,7 @@ function readConveyorParts(now: Date): ConveyorParts {
           stripeSubscriptionId: row.subId,
           lastPaidSubscriptionId: row.lastPaidSubscriptionId,
           lastPaidInvoiceAt: row.lastPaidInvoiceAt,
+          freeFirstPeriodSubscriptionId: row.freeFirstPeriodSubId,
         }).bucket === 'fullSubscriber';
       if (!state && !isScheduledDeparture) continue;
 

@@ -113,6 +113,11 @@ const hasBucketCols = [
   'last_paid_invoice_at',
   'subscription_lapsed',
 ].every((c) => userCols.has(c));
+// Newer than the others, and optional: without it a free first month reads as
+// Converting, as it did before the column existed.
+const freeFirstPeriodCol = userCols.has('free_first_period_subscription_id')
+  ? 'u.free_first_period_subscription_id'
+  : 'NULL AS free_first_period_subscription_id';
 
 // Select x_handle when the column exists; otherwise alias a NULL so the row
 // shape is identical on an un-migrated DB. (Guard against the double-'AS' that
@@ -163,6 +168,7 @@ type SignupRow = {
   stripe_subscription_id: string | null;
   last_paid_subscription_id: string | null;
   last_paid_invoice_at: string | null;
+  free_first_period_subscription_id: string | null;
 };
 const signupsByPartner = new Map<string, SignupRow[]>();
 if (hasReferrals && hasBucketCols) {
@@ -171,7 +177,7 @@ if (hasReferrals && hasBucketCols) {
       `SELECT r.referrer_user_id, r.referee_user_id, r.created_at AS signed_up_at,
               u.email, u.deleted_at, u.tier, u.subscription_status, u.payment_grace_reason,
               u.cancel_at_period_end, u.subscription_lapsed, u.stripe_subscription_id,
-              u.last_paid_subscription_id, u.last_paid_invoice_at
+              u.last_paid_subscription_id, u.last_paid_invoice_at, ${freeFirstPeriodCol}
          FROM referrals r
          JOIN users p ON p.id = r.referrer_user_id AND p.partner_tier = 'creator'
          LEFT JOIN users u ON u.id = r.referee_user_id
@@ -220,6 +226,7 @@ function statusOf(s: SignupRow) {
     stripeSubscriptionId: s.stripe_subscription_id,
     lastPaidSubscriptionId: s.last_paid_subscription_id,
     lastPaidInvoiceAt: s.last_paid_invoice_at,
+    freeFirstPeriodSubscriptionId: s.free_first_period_subscription_id,
   });
 }
 

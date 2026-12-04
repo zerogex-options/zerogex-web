@@ -101,6 +101,7 @@
     "test:subscriber-bucket": "node --experimental-strip-types --test tests/subscriberBucket.test.ts",
     "test:subscription-payments": "node --experimental-strip-types --test tests/subscriptionPayments.test.ts",
     "test:subscriber-bucket-migration": "node --experimental-strip-types --test tests/subscriberBucketMigration.test.ts",
+    "test:free-first-period-backfill": "node --experimental-strip-types --test tests/freeFirstPeriodBackfill.test.ts",
     "test:payment-setup": "node --experimental-strip-types --test tests/paymentSetup.test.ts",
     "test:maintenance-window": "node --experimental-strip-types --test tests/maintenanceWindow.test.ts",
     "test:api-tier-gate": "node --experimental-strip-types --test tests/apiTierGate.test.ts",

@@ -242,6 +242,9 @@ type UserRow = {
   first_payment_at: string | null;
   last_paid_subscription_id: string | null;
   last_paid_invoice_at: string | null;
+  // The subscription that opened on a free first period (a referral month or a
+  // 100%-off code on a plan paid up front), if any. See core/subscriberBucket.ts.
+  free_first_period_subscription_id: string | null;
   trial_reminder_email_sent_at: string | null;
   referred_by_code: string | null;
   referral_credit_months: number | null;
@@ -280,6 +283,7 @@ const userColumns = `id, email, tier, created_at, email_verified_at,
           referred_by_code, referral_credit_months,
           ${col('last_paid_subscription_id')},
           ${col('last_paid_invoice_at')},
+          ${col('free_first_period_subscription_id')},
           ${col('signup_utm_source')},
           ${col('marketing_unsubscribed_at')},
           ${col('verified_never_paid_email_sent_at')},
@@ -460,8 +464,9 @@ kv('First payment cleared', orDash(user.first_payment_at));
       : 'NO — nothing has ever cleared on this account',
   );
   if (!everPaid) {
-    console.log('                               (a $0.00 trial invoice is not a payment, and an');
-    console.log('                               open invoice is a bill, not money)');
+    console.log('                               (a $0.00 invoice opening a trial or a free first');
+    console.log('                               month is not a payment, and an open invoice is a');
+    console.log('                               bill, not money)');
   }
 }
 const paidOnCurrentSub = subscriptionPaidAt({
@@ -476,6 +481,17 @@ kv('Paid on THIS subscription', paidOnCurrentSub === null ? '— (no invoice cle
 if (user.last_paid_subscription_id && user.last_paid_subscription_id !== user.stripe_subscription_id) {
   kv('  last paid sub', `${user.last_paid_subscription_id} (a PREVIOUS subscription)`);
 }
+// Why an `active` member with nothing paid is on Free Trial rather than
+// Converting: the subscription opened on a $0 invoice with no trial.
+kv(
+  'Free first period',
+  !user.free_first_period_subscription_id
+    ? '—'
+    : user.free_first_period_subscription_id === user.stripe_subscription_id
+      ? 'yes — this subscription opened free (a referral month or a 100%-off code); ' +
+        'the first real charge comes at the first renewal'
+      : `${user.free_first_period_subscription_id} (a PREVIOUS subscription)`,
+);
 kv('Paid welcome sent', orDash(user.paid_welcome_email_sent_at));
 kv('Subscription lapsed', yesNo(user.subscription_lapsed));
 kv('Trial reminder sent', orDash(user.trial_reminder_email_sent_at));
@@ -567,6 +583,7 @@ header('Admin monitoring bucket');
     stripeSubscriptionId: user.stripe_subscription_id,
     lastPaidSubscriptionId: user.last_paid_subscription_id,
     lastPaidInvoiceAt: user.last_paid_invoice_at,
+    freeFirstPeriodSubscriptionId: user.free_first_period_subscription_id,
   });
   kv('Counted as', verdict.label);
   kv('Because', verdict.why);
