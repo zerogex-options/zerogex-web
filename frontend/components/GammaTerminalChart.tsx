@@ -72,7 +72,7 @@ import { computeMaxPainFromStrikes } from "@/core/keyLevels";
 import { flipStatusChip } from "@/core/flipStatusChip";
 import { resolveRewindBucket } from "@/core/rewindBucket";
 import { useLinkedRewind, type SharedRewind } from "@/core/linkedRewind";
-import { PIN_FAR_LINE_OPACITY, pinDistance, pinLineLabel } from "@/core/pinStrike";
+import { PIN_ABSENT_DETAIL, PIN_ABSENT_LABEL, PIN_FAR_LINE_OPACITY, pinDistance, pinLineLabel, showsPinAbsent } from "@/core/pinStrike";
 import { barClock, formatBarDuration } from "@/core/barClock";
 import { candleGridOffsetMs, candleStartMs } from "@/core/candleGrid";
 import { buildRibbonLayer, ribbonBucketKey, tierFor, RIBBON_MIN_NORM, RIBBON_TIER_OPACITY } from "@/core/gexRibbons";
@@ -3784,6 +3784,39 @@ export default function GammaTerminalChart({
     return { ...chip, x, y, w: labelWidth(chip.label), drawn, color: drawn ? "var(--color-flip)" : "var(--text-muted)" };
   })();
 
+  // "NO ACTIVE PIN", where the Pin line would be. Without it the pin's absence
+  // was silent on this chart alone (the Key Levels strip and the tiles say "No
+  // active pin"), and a member took the missing line for a pin hidden behind
+  // the Put Wall. Coincident levels never hide each other here: each gets its
+  // own chip and its own axis tag. The rule for when the absence is a reading
+  // is core/pinStrike's: live data, the source answered, the layer on.
+  //
+  // A status, not a level, so it is gray and dashed like the blank-flip chip
+  // and parks on the same bottom row, past it and past any level chip there.
+  // Its text is --text-secondary at full strength, not the flip chip's faded
+  // --text-muted, which reads below 4.5:1 in most light palettes.
+  const pinChip = (() => {
+    if (hideLevelNames || hideStandardLevels) return null;
+    const shown = showsPinAbsent({
+      pinStrike,
+      layerOn: overlays.pin,
+      live: live && !snapshot,
+      sourceLoaded: rewindActive ? rewindBucket != null : gexSummary != null,
+    });
+    if (!shown) return null;
+    const label = PIN_ABSENT_LABEL.toUpperCase();
+    const y = PRICE_BOTTOM - 10;
+    let x = PLOT_LEFT + 6;
+    for (const c of chipPlacements) {
+      if (Math.abs(c.y - y) < 16) x = Math.max(x, c.x + c.w + 10);
+    }
+    // Past the flip chip, and past the "?" beside it (4 units off, 14 wide).
+    if (flipChip && Math.abs(flipChip.y - y) < 16) {
+      x = Math.max(x, flipChip.x + flipChip.w + (flipChip.explain ? 18 : 0) + 10);
+    }
+    return { label, x, y, w: labelWidth(label), tooltip: PIN_ABSENT_DETAIL };
+  })();
+
   // Line/area path for the close series (used by line + area styles).
   const closePath = bars.map((b, i) => `${i === 0 ? "M" : "L"} ${xForIndex(i).toFixed(1)} ${yPrice(b.close).toFixed(1)}`).join(" ");
   const areaPath = `${closePath} L ${xForIndex(lastIdx).toFixed(1)} ${PRICE_BOTTOM} L ${xForIndex(0).toFixed(1)} ${PRICE_BOTTOM} Z`;
@@ -5209,6 +5242,17 @@ export default function GammaTerminalChart({
                   {flipChip.label}
                 </text>
                 <title>{flipChip.tooltip}</title>
+              </g>
+            )}
+
+            {/* ── "NO ACTIVE PIN" (see pinChip) ── */}
+            {pinChip && (
+              <g transform={`translate(${pinChip.x}, ${pinChip.y})`}>
+                <rect x={0} y={-8} width={pinChip.w} height={16} rx={2} fill="var(--bg-card)" stroke="var(--text-muted)" strokeWidth={1} strokeDasharray="2 2" opacity={0.95} />
+                <text x={6} y={3.5} fontFamily="var(--font-mono)" fontSize={9.5} letterSpacing="0.08em" fill="var(--text-secondary)" fontWeight={600}>
+                  {pinChip.label}
+                </text>
+                <title>{pinChip.tooltip}</title>
               </g>
             )}
 

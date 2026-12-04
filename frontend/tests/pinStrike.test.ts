@@ -25,6 +25,9 @@ import {
   PIN_STRENGTH_STRONG_MIN_CONFIDENCE,
   PIN_STRENGTH_MODERATE_MIN_CONFIDENCE,
   PIN_STRIKE_TOOLTIP,
+  PIN_ABSENT_DETAIL,
+  PIN_ABSENT_LABEL,
+  showsPinAbsent,
 } from '../core/pinStrike.ts';
 import { buildExpectedRange, dailyExpectedMove } from '../app/live-bulletin/bulletinHelpers.ts';
 
@@ -406,4 +409,35 @@ test('the tooltip says what Far means', () => {
   assert.match(tip, /"far"/);
   assert.match(tip, /no nearby pin/);
   assert.match(tip, /short gamma/);
+});
+
+// ── No active pin, on a chart ────────────────────────────────────────────────
+// A missing Pin line on its own says nothing; a member read one as a pin hidden
+// behind the Put Wall. The chart says "No active pin" instead, but only where
+// the absence is a reading, never where the pin simply isn't part of the data.
+
+test('a chart says "No active pin" in the same words as the tiles', () => {
+  assert.equal(PIN_ABSENT_LABEL, pinStrengthLabel('none'));
+  assert.equal(PIN_ABSENT_LABEL, 'No active pin');
+  assert.match(PIN_ABSENT_DETAIL, /^No active pin:/);
+  assert.match(PIN_ABSENT_DETAIL, /short gamma/);
+  assert.match(PIN_ABSENT_DETAIL, /comes back as soon as one forms/);
+});
+
+test('"No active pin" shows only when the pin was read and came back empty', () => {
+  const read = { pinStrike: null, layerOn: true, live: true, sourceLoaded: true };
+  assert.equal(showsPinAbsent(read), true);
+  // The same no-pin rule classifyPinStrength applies: 0 or NaN is no pin.
+  assert.equal(showsPinAbsent({ ...read, pinStrike: 0 }), true);
+  assert.equal(showsPinAbsent({ ...read, pinStrike: NaN }), true);
+  assert.equal(showsPinAbsent({ ...read, pinStrike: undefined }), true);
+
+  // There is a pin: the line and its own label say so.
+  assert.equal(showsPinAbsent({ ...read, pinStrike: 728 }), false);
+  // The reader switched the layer off.
+  assert.equal(showsPinAbsent({ ...read, layerOn: false }), false);
+  // The delayed snapshot carries no pin, so its silence means nothing.
+  assert.equal(showsPinAbsent({ ...read, live: false }), false);
+  // Still loading: no answer yet, so nothing to report.
+  assert.equal(showsPinAbsent({ ...read, sourceLoaded: false }), false);
 });

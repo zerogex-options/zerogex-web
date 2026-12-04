@@ -66,6 +66,44 @@ export function pinStrengthLabel(strength: PinStrength): string {
 }
 
 // ---------------------------------------------------------------------------
+// No active pin, on a chart
+// ---------------------------------------------------------------------------
+//
+// With no pin there is no line, which on its own says nothing: a member read
+// the missing Pin line as a pin hidden behind the Put Wall. The tiles and the
+// Key Levels strip already say "No active pin", so a chart says the same words
+// where the line would have been.
+
+/** A chart's stand-in for the Pin line when there is none: the tiles' own words. */
+export const PIN_ABSENT_LABEL = STRENGTH_LABEL.none;
+
+/** What that stand-in says on hover. */
+export const PIN_ABSENT_DETAIL =
+  'No active pin: the model found no reachable strike with enough positive (restoring) ' +
+  'dealer gamma to hold price into expiration. That’s normal in short gamma, and on ' +
+  'days with no same-day expiry. The Pin line comes back as soon as one forms.';
+
+/**
+ * Whether a chart should say "No active pin". Only where the absence is a
+ * reading: the Pin layer is on, the pin is part of the data on screen (the
+ * delayed snapshot carries none, so its silence means nothing), and the source
+ * it is read from has answered (a summary still loading has not; while
+ * rewinding, the rewound bucket answers). Then a missing pin is the model's
+ * finding, under the same rule `classifyPinStrength` applies.
+ */
+export function showsPinAbsent(args: {
+  pinStrike: number | null | undefined;
+  /** The Pin layer is switched on. */
+  layerOn: boolean;
+  /** Live data, not the delayed snapshot. */
+  live: boolean;
+  /** The pin's source has answered: the live summary, or the rewound bucket. */
+  sourceLoaded: boolean;
+}): boolean {
+  return args.layerOn && args.live && args.sourceLoaded && classifyPinStrength(args.pinStrike, null) === 'none';
+}
+
+// ---------------------------------------------------------------------------
 // Far pins — how far the pin sits from price
 // ---------------------------------------------------------------------------
 //

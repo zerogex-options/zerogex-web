@@ -584,3 +584,38 @@ test('no palette sets its own EMA colours', () => {
     for (const tok of EMA_TOKENS) assert.ok(!(tok in b.vars), `${b.sel} sets ${tok}`);
   }
 });
+
+// ── "NO ACTIVE PIN" ──────────────────────────────────────────────────────────
+// With no pin the chart parks a gray, dashed status chip where the Pin line
+// would be (core/pinStrike showsPinAbsent decides when). It borrows the
+// blank-flip chip's look but not its ink: the flip chip's faded --text-muted
+// reads below 4.5:1 in most light palettes, so this one is --text-secondary at
+// full strength, which clears it everywhere.
+test('the no-pin chip uses the shared rule and readable ink', () => {
+  const rule = between(terminalSrc, 'const pinChip = (() => {', '})();');
+  assert.match(rule, /showsPinAbsent\(/, 'the chart should ask core/pinStrike when the absence is a reading');
+  assert.match(rule, /PIN_ABSENT_LABEL/, 'the chip should say the tiles’ own words');
+  assert.match(rule, /live: live && !snapshot/, 'the delayed snapshot carries no pin, so it never says there is none');
+
+  const chip = between(terminalSrc, '{pinChip && (', '</g>');
+  assert.match(chip, /fill="var\(--text-secondary\)"/, 'the no-pin chip should be --text-secondary');
+  assert.doesNotMatch(chip, /fill="var\(--text-muted\)"/, 'the no-pin chip should not use the faded --text-muted ink');
+  assert.doesNotMatch(chip, /<g[^>]*opacity=/, 'the no-pin chip should not fade its own text');
+});
+
+test('--text-secondary is readable on the chip, in every theme', () => {
+  const weak: string[] = [];
+  for (const p of PALETTES) {
+    for (const isDark of [false, true]) {
+      const pal = resolve(p, isDark);
+      const card = parse(pal['--bg-card']);
+      assert.ok(card, `${p} should define --bg-card as a hex color`);
+      // Several palettes set it as an rgba over the card, so judge the blend.
+      const ink = parse(pal['--text-secondary']) ?? blend(pal['--text-secondary'], pal['--bg-card']);
+      assert.ok(ink, `${p} --text-secondary should resolve to a color`);
+      const cr = contrast(ink, card);
+      if (cr < 4.5) weak.push(`${p.replace('palette-', '')}/${isDark ? 'dark' : 'light'} — ${cr.toFixed(2)}:1`);
+    }
+  }
+  assert.deepEqual(weak, [], `--text-secondary below 4.5:1 on --bg-card:\n  ${weak.join('\n  ')}`);
+});
