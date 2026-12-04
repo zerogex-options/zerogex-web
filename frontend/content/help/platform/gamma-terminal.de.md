@@ -157,6 +157,8 @@ An den Walls sitzt das meiste Hedging. Sie wirken oft als Widerstand und Unterst
 
 **So werden die Walls bestimmt.** Sie springen nicht mit jedem Tick. Eine Wall wird neu bestimmt, sobald der Kurs sie durchbricht, und sonst alle 15 Minuten. Bei jeder Neubestimmung behält die aktuelle Wall ihren Platz, solange sie noch mindestens drei Viertel des Gammas des stärksten Strikes auf ihrer Seite trägt.
 
+**Wie stark eine Wall ist.** Bei SPY, QQQ, SPX und NDX tragen die Wall-Chips die Stärke der Wall, von `LIGHT` über `MODERATE`, `ABOVE TYPICAL` und `STRONG` bis `VERY STRONG`, etwa `CALL WALL · STRONG`. Es ist dieselbe Einstufung wie bei den [Wall-Alarmen](/help/platform/wall-alerts): das Dollar-Gamma der Wall im Vergleich zu den Walls desselben Symbols in den letzten 30 Tagen zur selben Tageszeit. Sie sagt also, wie groß die Wall für diese Tageszeit ist. Das Stärke-Wort des Pins misst etwas anderes: wie deutlich der Pin aus den benachbarten Strikes heraussticht. Ohne aktuelle Einstufung zeigen die Chips nur den Namen: bei anderen Symbolen, mit Expiry-Filter, beim Rewind, in der kostenlosen Vorschau oder solange eine Wall noch nicht eingestuft ist.
+
 **Fehlt die Flip-Linie**, sagt ein Chip nahe dem unteren Rand des Charts, warum:
 
 - `FLIP ↑ 7,750.00` oder `FLIP ↓ 22,600.00` - der Flip liegt über oder unter den sichtbaren Kursen. Zoome die Preisachse heraus: mit **Price −**, Umschalt + Scrollen oder durch Ziehen an der rechten Preisskala.

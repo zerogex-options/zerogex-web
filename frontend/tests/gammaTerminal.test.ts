@@ -418,3 +418,19 @@ test("the net cumulative covers the most recent session only", () => {
   // A bar before the open has no total to report, so the readout dashes it.
   assert.match(chart, /activeIdx < netVolume\.sessionStart \? \(/);
 });
+
+// The wall chips carry the rating Wall Alerts gives each wall, "CALL WALL ·
+// STRONG". It rates today's whole-chain walls as they stand now, so it is only
+// read when those are the walls drawn, and only printed on the strike it rates
+// (core/wallAlerts chartWallTier, unit-tested in wallAlerts.test.ts).
+test("the wall chips carry the Wall Alerts rating, only on the live whole-chain walls", () => {
+  assert.match(chart, /label: chartWallLabel\("CALL WALL", callWallTier\)/);
+  assert.match(chart, /label: chartWallLabel\("PUT WALL", putWallTier\)/);
+  assert.match(chart, /callWallTier: chartWallTier\(liveWallsRow, "call", callWall\)/);
+  assert.match(chart, /putWallTier: chartWallTier\(liveWallsRow, "put", putWall\)/);
+  // Not the delayed snapshot, not a rewound moment, not a filtered book.
+  assert.match(chart, /const wallRatingsOn = live && !snapshot && !rewindActive && !filteredExp && wallsNamed;/);
+  assert.match(chart, /useApiData<LiveWallsResponse>\("\/api\/alerts\/walls\/live", \{ refreshInterval: 30_000, enabled: wallRatingsOn \}\)/);
+  // A response that arrived before rewinding or filtering can't leak onto the walls drawn then.
+  assert.match(chart, /const liveWallsRow = wallRatingsOn \? /);
+});

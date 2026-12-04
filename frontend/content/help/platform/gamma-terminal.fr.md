@@ -157,6 +157,8 @@ Les walls sont là où se concentre le plus de hedging. Ils agissent souvent com
 
 **Comment les walls sont choisis.** Ils ne sautent pas à chaque tick. Un wall est resélectionné dès la minute où le prix le franchit, et sinon toutes les 15 minutes. À chaque resélection, le wall en place garde sa position tant qu'il porte encore au moins les trois quarts du gamma du plus gros strike de son côté.
 
+**La force d'un wall.** Sur SPY, QQQ, SPX et NDX, les chips des walls portent leur force, de `LIGHT` à `VERY STRONG` en passant par `MODERATE`, `ABOVE TYPICAL` et `STRONG`, comme dans `CALL WALL · STRONG`. C'est la même note que celle des [alertes de walls](/help/platform/wall-alerts) : le gamma en dollars du wall, classé par rapport aux walls du même symbole sur les 30 derniers jours, à la même heure de la journée. Elle dit donc quelle est la taille du wall pour cette heure de la journée. Le mot de force du Pin mesure autre chose : à quel point le pin se détache des strikes voisins. Sans note à jour, les chips n'affichent que le nom : sur les autres symboles, avec un filtre Expiry, pendant le Rewind, dans l'aperçu gratuit, ou tant qu'un wall n'a pas encore de note.
+
 **Quand la ligne du flip manque**, un chip près du bas du graphique en donne la raison :
 
 - `FLIP ↑ 7,750.00` ou `FLIP ↓ 22,600.00` - le flip est au-dessus ou en dessous des prix affichés. Dézoome l'axe des prix avec **Price −**, Maj + molette, ou en faisant glisser l'échelle de prix de droite.

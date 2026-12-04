@@ -29,6 +29,9 @@ import {
   touchAmount,
   type WallAlertPayload,
   type WallAlertRule,
+  chartWallLabel,
+  chartWallTier,
+  type LiveWallsRow,
 } from '../core/wallAlerts.ts';
 import { WALL_ALERT_COPY_LOCALES, wallAlertCopyFor } from '../core/wallAlertsCopy.ts';
 import { buildWallAlertEmail, wallAlertEmailSubject } from '../core/wallAlertEmail.ts';
@@ -596,4 +599,52 @@ test('a today-only alert says when it stops, in Eastern time', () => {
   assert.equal(fmtEtDayTime('2026-11-27T18:00:00+00:00'), 'Fri, Nov 27, 1:00 PM ET');
   assert.equal(fmtEtDayTime(null), '');
   assert.equal(fmtEtDayTime('not a date'), '');
+});
+
+// ── On the Gamma Chart ───────────────────────────────────────────────────────
+// The chart's wall chips carry the rating the Alerts page shows. A rating
+// belongs to its strike, so the chart prints it only on the strike it rates.
+
+const ratedRow = (over: Partial<LiveWallsRow> = {}): LiveWallsRow => ({
+  symbol: 'SPX',
+  walls_ts: '2026-12-04T19:25:00Z',
+  price: 7_742.5,
+  price_ts: '2026-12-04T19:29:00Z',
+  stale: false,
+  regime: 'negative',
+  call: { strike: 7_800, strength: 1.2e9, strength_pctile: 88, strength_tier: 'strong', distance: 57.5, distance_pct: 0.74 },
+  put: { strike: 7_700, strength: 4e8, strength_pctile: 12, strength_tier: 'light', distance: -42.5, distance_pct: -0.55 },
+  ...over,
+});
+
+test('the chart wall label carries the alert rating for the strike on screen', () => {
+  assert.equal(chartWallTier(ratedRow(), 'call', 7_800), 'strong');
+  assert.equal(chartWallTier(ratedRow(), 'put', 7_700), 'light');
+  assert.equal(chartWallLabel('CALL WALL', 'strong'), 'CALL WALL · STRONG');
+  assert.equal(chartWallLabel('PUT WALL', 'above_typical'), 'PUT WALL · ABOVE TYPICAL');
+  assert.equal(chartWallLabel('PUT WALL', 'very_strong'), 'PUT WALL · VERY STRONG');
+  // The words are the alerts' own, so the chart and an alert never disagree.
+  for (const tier of ['light', 'moderate', 'above_typical', 'strong', 'very_strong'] as const) {
+    assert.equal(chartWallLabel('CALL WALL', tier), `CALL WALL · ${EN_WALL_ALERT_COPY.tier[tier].toUpperCase()}`);
+  }
+});
+
+test('the chart wall label is just the name whenever the rating may not describe it', () => {
+  // The walls moved between the two reads: the rating is the other strike's.
+  assert.equal(chartWallTier(ratedRow(), 'call', 7_825), null);
+  // A stale feed, no row (an unrated symbol), no rated wall, no wall drawn.
+  assert.equal(chartWallTier(ratedRow({ stale: true }), 'call', 7_800), null);
+  assert.equal(chartWallTier(null, 'call', 7_800), null);
+  assert.equal(chartWallTier(ratedRow({ call: null }), 'call', 7_800), null);
+  assert.equal(chartWallTier(ratedRow(), 'call', null), null);
+  // Not rated yet: the Alerts page's "Not rated".
+  const unrated = ratedRow({ call: { ...ratedRow().call!, strength_pctile: null, strength_tier: null } });
+  assert.equal(chartWallTier(unrated, 'call', 7_800), null);
+  assert.equal(chartWallLabel('CALL WALL', null), 'CALL WALL');
+});
+
+test('a rated wall with no tier name takes the tier its percentile falls in', () => {
+  const noTier = ratedRow({ put: { ...ratedRow().put!, strength_pctile: 91, strength_tier: null } });
+  assert.equal(chartWallTier(noTier, 'put', 7_700), strengthTierFor(91));
+  assert.equal(chartWallTier(noTier, 'put', 7_700), 'very_strong');
 });

@@ -199,6 +199,38 @@ export function passesStrengthFloor(floor: number, pctile: number | null | undef
   return pctile >= floor;
 }
 
+// ── On the Gamma Chart ──────────────────────────────────────────────────────
+//
+// The chart's wall chips carry this same rating, "CALL WALL · STRONG", read
+// off the feed the Alerts page shows (/api/alerts/walls/live), so the chart,
+// that page and every alert name one wall the same way.
+
+/**
+ * The strength to print on the chart's `side` wall, which it draws at
+ * `chartWall`, or null to print just the name. A rating belongs to its strike,
+ * not to the side: if the rated wall is not the strike on screen (the walls
+ * moved between the two reads), there is nothing to say about the one drawn.
+ * Null too when the feed is stale or the wall isn't rated yet, the same
+ * "Not rated" case the Alerts page shows.
+ */
+export function chartWallTier(
+  row: Pick<LiveWallsRow, 'stale' | 'call' | 'put'> | null | undefined,
+  side: WallSide,
+  chartWall: number | null | undefined,
+): WallStrengthTier | null {
+  if (!row || row.stale) return null;
+  const rated = side === 'call' ? row.call : row.put;
+  if (!rated || chartWall === null || chartWall === undefined || !Number.isFinite(chartWall)) return null;
+  if (Math.abs(rated.strike - chartWall) > 1e-6) return null;
+  if (rated.strength_pctile === null || !Number.isFinite(rated.strength_pctile)) return null;
+  return rated.strength_tier ?? strengthTierFor(rated.strength_pctile);
+}
+
+/** "CALL WALL · STRONG", in the chart's caps and an alert's words; just the name with no rating. */
+export function chartWallLabel(name: string, tier: WallStrengthTier | null): string {
+  return tier ? `${name} · ${EN_WALL_ALERT_COPY.tier[tier].toUpperCase()}` : name;
+}
+
 // ── Number formatting ───────────────────────────────────────────────────────
 
 const PRICE_FMT = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

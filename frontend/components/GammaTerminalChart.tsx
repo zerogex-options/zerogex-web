@@ -73,6 +73,7 @@ import { flipStatusChip } from "@/core/flipStatusChip";
 import { resolveRewindBucket } from "@/core/rewindBucket";
 import { useLinkedRewind, type SharedRewind } from "@/core/linkedRewind";
 import { PIN_ABSENT_DETAIL, PIN_ABSENT_LABEL, PIN_FAR_LINE_OPACITY, pinDistance, pinLineLabel, showsPinAbsent } from "@/core/pinStrike";
+import { chartWallLabel, chartWallTier, type LiveWallsResponse } from "@/core/wallAlerts";
 import { barClock, formatBarDuration } from "@/core/barClock";
 import { candleGridOffsetMs, candleStartMs } from "@/core/candleGrid";
 import { buildRibbonLayer, ribbonBucketKey, tierFor, RIBBON_MIN_NORM, RIBBON_TIER_OPACITY } from "@/core/gexRibbons";
@@ -1596,6 +1597,17 @@ export default function GammaTerminalChart({
   // candle spans a whole session the 5-minute rows only cover once.
   const centroidsOn = live && overlays.centroids && timeframe !== "1day";
   const { data: centroidRows } = useFlowCentroids(symbol, 30000, centroidsOn);
+  // Wall strength for the wall chips, "CALL WALL · STRONG": the rating Wall
+  // Alerts gives each wall, off the feed its page reads (core/wallAlerts
+  // chartWallTier). It rates today's whole-chain walls as they stand now, so
+  // it is asked for only when those are the walls drawn: not in the delayed
+  // snapshot, not while rewinding, not under an Expiry filter, and not where
+  // the walls or their names are switched off. The feed covers SPY, QQQ, SPX
+  // and NDX; any other symbol finds no row and keeps the plain name.
+  const wallsNamed =
+    !hideStandardLevels && !hideLevelNames && (splitGammaLevels ? overlays.callWallLine || overlays.putWallLine : overlays.levels);
+  const wallRatingsOn = live && !snapshot && !rewindActive && !filteredExp && wallsNamed;
+  const { data: liveWalls } = useApiData<LiveWallsResponse>("/api/alerts/walls/live", { refreshInterval: 30_000, enabled: wallRatingsOn });
 
   const dataAll = snapshot ? snapshot.bars : liveRows;
   const loading = snapshot ? false : liveLoading;
@@ -2096,6 +2108,17 @@ export default function GammaTerminalChart({
   const putWall = levelBucket
     ? levelOrNull(levelBucket.put_wall)
     : snapshot ? snapshot.gamma.putWall : firstLevel(gexProfile?.put_wall, gexSummary?.put_wall);
+  // Each wall's strength, only where the rated wall is the strike drawn.
+  // Memoized so the walls go into chartWallTier as hook inputs: handed to it
+  // bare, React Compiler can't tell they come back unchanged, and stops
+  // trusting the layout memo below that depends on them.
+  const { callWallTier, putWallTier } = useMemo(() => {
+    const liveWallsRow = wallRatingsOn ? liveWalls?.symbols?.find((r) => r.symbol === symbol) ?? null : null;
+    return {
+      callWallTier: chartWallTier(liveWallsRow, "call", callWall),
+      putWallTier: chartWallTier(liveWallsRow, "put", putWall),
+    };
+  }, [wallRatingsOn, liveWalls, symbol, callWall, putWall]);
   // Max Pain isn't a stored field on the timeseries buckets, but their
   // per-strike open interest is — so during rewind we recover the historical
   // Max Pain from that OI (textbook min-writer-payout strike) instead of
@@ -3654,8 +3677,8 @@ export default function GammaTerminalChart({
     // all already draw the walls this way. The instrument convention (calls
     // green / puts red) still applies where a mark means call-vs-put
     // QUANTITY, such as the gamma rail below and GexWallsChart.
-    { key: "call", label: "CALL WALL", value: callWall, color: "var(--color-bear)", dash: "3 4", show: !hideStandardLevels && (splitGammaLevels ? overlays.callWallLine : overlays.levels) },
-    { key: "put", label: "PUT WALL", value: putWall, color: "var(--color-bull)", dash: "3 4", show: !hideStandardLevels && (splitGammaLevels ? overlays.putWallLine : overlays.levels) },
+    { key: "call", label: chartWallLabel("CALL WALL", callWallTier), value: callWall, color: "var(--color-bear)", dash: "3 4", show: !hideStandardLevels && (splitGammaLevels ? overlays.callWallLine : overlays.levels) },
+    { key: "put", label: chartWallLabel("PUT WALL", putWallTier), value: putWall, color: "var(--color-bull)", dash: "3 4", show: !hideStandardLevels && (splitGammaLevels ? overlays.putWallLine : overlays.levels) },
     { key: "pain", label: "MAX PAIN", value: maxPain, color: "var(--color-maxpain)", dash: "1 5", show: !hideStandardLevels && overlays.maxPain },
     { key: "king", label: "GEX KING", value: gexKing, color: "var(--color-king)", dash: "5 3", show: overlays.king },
     { key: "pin", label: pinLabel, value: pinStrike, color: "var(--color-pin)", dash: "2 3", show: !hideStandardLevels && overlays.pin, dimmed: pinFar },

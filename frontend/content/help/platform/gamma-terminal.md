@@ -177,6 +177,8 @@ The walls are where the most hedging sits. They often act as resistance and supp
 
 **How the walls are picked.** They don't jump with every tick. A wall is re-picked the minute price breaks through it, and otherwise every 15 minutes. At each re-pick the current wall keeps its place as long as it still carries at least three-quarters of the gamma of the biggest strike on its side.
 
+**How strong a wall is.** On SPY, QQQ, SPX and NDX the wall chips carry the wall's strength, from `LIGHT` through `MODERATE`, `ABOVE TYPICAL` and `STRONG` to `VERY STRONG`, as in `CALL WALL · STRONG`. It's the same rating [wall alerts](/help/platform/wall-alerts) use: the wall's dollar gamma ranked against the same symbol's walls over the last 30 days at the same time of day. So it says how big the wall is for this time of day. The Pin's strength word measures something else: how much the pin stands out from nearby strikes. With no current rating the chips show just the name: on other symbols, under an Expiry filter, while rewinding, in the free preview, or before a wall has been rated.
+
 **When the flip line is missing**, a chip near the bottom of the chart says why:
 
 - `FLIP ↑ 7,750.00` or `FLIP ↓ 22,600.00` - the flip is above or below the prices on screen. Zoom the price axis out with **Price −**, Shift + scroll, or by dragging the right-hand price scale.
