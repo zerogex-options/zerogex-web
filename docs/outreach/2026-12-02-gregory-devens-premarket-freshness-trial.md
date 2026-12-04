@@ -12,7 +12,17 @@ wall 7,511, put wall 7,411). Three questions: do ES / NQ / SPX / NDX update
 pre-market or only from 9:30, how often and with what delay, and is the trial
 live or end-of-day.
 
-> **Status:** ready to send. Reply in the same thread.
+> **Status:** ready to send (revised Fri Dec 4). Reply in the same thread.
+
+**Update, Fri Dec 4.** Michael pasted the same email again. That screenshot
+shows it arriving at 10:04 AM, while this note logged 8:35, so Gregory may
+have written twice. Nothing here records the reply going out. Every claim
+below was re-checked against `release` on Dec 4; none of the files it rests
+on has changed since Wednesday. Three edits to the draft: an apology for the
+wait, "8:25 on Wednesday", and the free pages are now described as delayed for
+everyone. The old wording said they were "the ones you'd see signed out",
+which is wrong: they're delayed when signed in too (point 7 below), and a
+trial user who compares timestamps would read their delay as his trial's.
 
 ## The read
 
@@ -62,7 +72,14 @@ live or end-of-day.
    `frontend/app/api/webhooks/stripe/route.ts:131`). The trial is Basic monthly
    only (`help/platform/tiers-and-access.md`, "When you're on a trial"). Same
    speed on Basic and Pro; Pro's extras are in the same page, "Pro tier". Only
-   the signed-out public pages are delayed (~15 min).
+   the free public pages are delayed (~15 min).
+7. **The free gamma-levels pages are delayed signed in too.** They're server
+   pages built only from delayed reads (`frontend/core/freeDelay.ts`; header
+   comment in `frontend/app/spx-gamma-levels/gammaLevels.tsx`, which the ES
+   and NQ pages share), so they can't vary by visitor. Paid visitors get a
+   "Live dashboard" pitch there instead (`LiveReadConversion.tsx`). The live
+   ES / NQ numbers are in the app: the dashboard, and GEX Summary
+   (`/greeks-gex`, Basic).
 
 ## Before sending
 
@@ -76,11 +93,11 @@ should be true today.
 
 Hi Gregory,
 
-Thanks for trying ZeroGEX, and for the exact example. What you saw at 8:25 is how it's meant to work. Your questions, in order:
+Sorry for the slow reply, and thanks for the exact example. What you saw at 8:25 on Wednesday is how it's meant to work. Your questions, in order:
 
 1. SPX, NDX, ES and NQ levels and signals start updating at the 9:30 ET cash open, not in the pre-market. We build them from the regular-session SPX and NDX options market, and the cash indexes themselves only print from 9:30. ES and NQ are drawn from those same SPX and NDX books, converted to futures prices, so they move when the indexes do. Before the open you're looking at the book as it stood at the previous 4:00 PM ET close, less the options that expired at it. Your 20:59 UTC timestamp is 3:59 PM ET, the last minute of Tuesday's session. The ES and NQ prices on the charts are live from the CME through the night, so in the pre-market you're watching live futures trade against yesterday's closing levels. The first fresh levels of the day arrive at about 9:31.
 
-2. From the open to the 4:00 PM close, the gamma flip, the walls, the GEX summary and the signal scores are recomputed about once a minute, and the price updates about once a second. The pages refresh on their own, so a new figure shows up within a few seconds of being computed. There's no added delay on your trial. The levels simply move in one-minute steps rather than on every trade. (Our free public pages, the ones you'd see signed out, run about 15 minutes behind.) One more thing worth knowing: open interest is published by the clearinghouse once a day, and the new figures enter our levels at the 9:30 open. During the day, the levels move as price, time and implied volatility reprice the existing positions.
+2. From the open to the 4:00 PM close, the gamma flip, the walls, the GEX summary and the signal scores are recomputed about once a minute, and the price updates about once a second. The pages refresh on their own, so a new figure shows up within a few seconds of being computed. There's no added delay on your trial. The levels simply move in one-minute steps rather than on every trade. (Our free public gamma-levels pages run about 15 minutes behind for everyone, signed in or not, so use the dashboard and the GEX Summary page for live numbers.) One more thing worth knowing: open interest is published by the clearinghouse once a day, and the new figures enter our levels at the 9:30 open. During the day, the levels move as price, time and implied volatility reprice the existing positions.
 
 3. Your trial is the full Basic plan, with the same live intraday data paying Basic members get. It isn't end-of-day. The data speed is the same on Pro too; Pro adds the Advanced Signals, Trade Bias, the Composite Score page and API access, not faster data.
 
