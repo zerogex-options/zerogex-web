@@ -140,10 +140,16 @@ type MrrBreakdownRow = {
   count: number;
   monthlyEach: number;
   monthlyTotal: number;
+  paidTotal: number | null;
 };
 
 type Mrr = {
+  // What members actually pay (core/netMrr.ts), net of every discount.
   estMrr: number;
+  // The same members at their plans' list prices, and the difference.
+  listMrr: number;
+  discountMrr: number;
+  netPricing: { fromInvoices: number; freePeriod: number; atList: number } | null;
   committedMrr: number;
   activeSubscribers: number;
   trialingSubscribers: number;
@@ -162,6 +168,7 @@ type MrrPoint = {
   day: string;
   estMrr: number;
   committedMrr: number;
+  listMrr: number | null;
 };
 
 type MrrTrend = {
@@ -915,7 +922,7 @@ function RevenueTab({ data, cardBg, borderColor, axisStroke, mutedText, textColo
     <section className="mb-8">
       <div className="flex items-baseline justify-between mb-2 flex-wrap gap-2">
         <h2 className="text-lg font-semibold" style={{ color: textColor }}>Income Replacement Tracker</h2>
-        <span className="text-xs" style={{ color: mutedText }}>Paying MRR vs. the owner-earnings target needed to replace a day-job income. MRR is estimated locally from each subscriber&apos;s plan; promo-rate subs price at list, so treat it as a close estimate.</span>
+        <span className="text-xs" style={{ color: mutedText }}>Paying MRR vs. the owner-earnings target needed to replace a day-job income. Paying MRR is what members actually pay: each one&apos;s latest Stripe invoice, spread over the months it covers, so sale and promo discounts count. List price is shown beside it.</span>
       </div>
       <div className="grid grid-cols-1 gap-4">
         <IncomeReplacementCard mrr={data.mrr} cardBg={cardBg} borderColor={borderColor} mutedText={mutedText} textColor={textColor} brandColor={ROW_COLORS.mrr} />
@@ -2250,6 +2257,12 @@ function IncomeReplacementCard({
           <div className="text-xs mt-0.5" style={{ color: mutedText }}>
             ≈ {formatUsd(estArr)} ARR · {formatUsd(mrr.committedMrr)}/mo paying + trials
           </div>
+          {mrr.netPricing && (
+            <div className="text-xs mt-0.5" style={{ color: mutedText }}>
+              {formatUsd(mrr.listMrr)}/mo at list price ·{' '}
+              {mrr.discountMrr >= 0 ? '−' : '+'}{formatUsd(Math.abs(mrr.discountMrr))}/mo in sales, promos and older prices
+            </div>
+          )}
         </div>
         <div className="text-right">
           <div className="text-xs uppercase tracking-wide" style={{ color: mutedText }}>Target MRR</div>
@@ -2281,6 +2294,11 @@ function IncomeReplacementCard({
       </div>
       <div className="text-xs mb-4" style={{ color: mutedText }}>
         {formatUsd(mrr.gapMrr)}/mo to go · {subsLabel} subscribers at current ARPU
+        {mrr.netPricing && (
+          <span className="block mt-0.5">
+            {pricingSourceNote(mrr.netPricing)}
+          </span>
+        )}
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
@@ -2326,8 +2344,9 @@ function IncomeReplacementCard({
               <tr style={{ color: mutedText }} className="text-xs uppercase tracking-wide">
                 <th className="text-left font-medium px-3 py-2">Plan</th>
                 <th className="text-right font-medium px-3 py-2">Subs</th>
-                <th className="text-right font-medium px-3 py-2">Each/mo</th>
-                <th className="text-right font-medium px-3 py-2">MRR</th>
+                <th className="text-right font-medium px-3 py-2">List each/mo</th>
+                <th className="text-right font-medium px-3 py-2">At list</th>
+                <th className="text-right font-medium px-3 py-2">Paying</th>
               </tr>
             </thead>
             <tbody>
@@ -2347,6 +2366,9 @@ function IncomeReplacementCard({
                   <td className="px-3 py-1.5 text-right tabular-nums">
                     {row.state === 'active' ? formatUsd(row.monthlyTotal) : '—'}
                   </td>
+                  <td className="px-3 py-1.5 text-right tabular-nums font-semibold">
+                    {row.state === 'active' && row.paidTotal != null ? formatUsd(row.paidTotal) : '—'}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -2359,6 +2381,18 @@ function IncomeReplacementCard({
       )}
     </div>
   );
+}
+
+// Where the Paying MRR figure came from, member by member. A member counts at
+// list only until the nightly Stripe import brings in an invoice for the plan
+// they are on now (a new subscriber, or a plan switch since the last run).
+function pricingSourceNote(p: { fromInvoices: number; freePeriod: number; atList: number }): string {
+  const parts = [`${p.fromInvoices.toLocaleString()} priced from their Stripe invoices`];
+  if (p.freePeriod > 0) parts.push(`${p.freePeriod.toLocaleString()} in a free first month ($0)`);
+  if (p.atList > 0) {
+    parts.push(`${p.atList.toLocaleString()} at list price until the nightly Stripe import brings in their invoice`);
+  }
+  return parts.join(' · ');
 }
 
 function formatMonths(months: number | null): string {
@@ -2378,6 +2412,7 @@ type MrrChartPoint = {
   day: string;
   estMrr?: number;
   committedMrr?: number;
+  listMrr?: number | null;
   projMrr?: number;
 };
 
@@ -2448,6 +2483,7 @@ function MrrTrendCard({
       day: p.day,
       estMrr: p.estMrr,
       committedMrr: p.committedMrr,
+      listMrr: p.listMrr,
     }));
     if (projection && rows.length > 0) {
       // Seed the projection at the last actual so the dashed line joins the area.
@@ -2460,7 +2496,11 @@ function MrrTrendCard({
   }, [series, projection]);
 
   const dataMax = useMemo(
-    () => chartData.reduce((m, p) => Math.max(m, p.committedMrr ?? 0, p.estMrr ?? 0, p.projMrr ?? 0), 0),
+    () =>
+      chartData.reduce(
+        (m, p) => Math.max(m, p.committedMrr ?? 0, p.estMrr ?? 0, p.listMrr ?? 0, p.projMrr ?? 0),
+        0,
+      ),
     [chartData],
   );
   const hasData = dataMax > 0;
@@ -2485,6 +2525,7 @@ function MrrTrendCard({
         <div className="flex items-center gap-3 text-xs flex-wrap" style={{ color: mutedText }}>
           <span><span style={{ color: brandColor }}>●</span> Paying</span>
           <span><span style={{ color: committedColor }}>●</span> Paying + trials</span>
+          <span><LineSwatch color={mutedText} dash="2 3" /> At list price</span>
           <span><LineSwatch color={brandColor} dash="5 4" /> Projected</span>
           {showTarget && <span><LineSwatch color={targetColor} dash="6 4" /> Target</span>}
           <label className="flex items-center gap-1">
@@ -2565,6 +2606,7 @@ function MrrTrendCard({
                   if (!active || !payload?.length) return null;
                   const estRaw = payload.find((p) => p.dataKey === 'estMrr')?.value;
                   const committedRaw = payload.find((p) => p.dataKey === 'committedMrr')?.value;
+                  const listRaw = payload.find((p) => p.dataKey === 'listMrr')?.value;
                   const projRaw = payload.find((p) => p.dataKey === 'projMrr')?.value;
                   const isHistorical = estRaw != null;
                   return (
@@ -2577,6 +2619,7 @@ function MrrTrendCard({
                         <>
                           <div>Paying: {formatUsd(Number(estRaw))}</div>
                           <div>Paying + trials: {formatUsd(Number(committedRaw ?? 0))}</div>
+                          {listRaw != null && <div>At list price: {formatUsd(Number(listRaw))}</div>}
                         </>
                       ) : (
                         projRaw != null && <div>Projected: {formatUsd(Number(projRaw))}</div>
@@ -2603,6 +2646,17 @@ function MrrTrendCard({
                 stroke={committedColor}
                 strokeWidth={2}
                 strokeDasharray="4 3"
+                dot={false}
+                connectNulls={false}
+                isAnimationActive={false}
+              />
+              <Line
+                type="monotone"
+                dataKey="listMrr"
+                name="At list price"
+                stroke={mutedText}
+                strokeWidth={1.5}
+                strokeDasharray="2 3"
                 dot={false}
                 connectNulls={false}
                 isAnimationActive={false}

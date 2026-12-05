@@ -87,13 +87,31 @@ export type MrrBreakdownRow = {
   rate: RateClass;
   state: SubscriptionState;
   count: number;
+  // At the plan's list (or founding) price.
   monthlyEach: number;
   monthlyTotal: number;
+  // What the row's members actually pay per month, all together, once
+  // core/netMrr.ts applyNetPricing has re-priced the snapshot from Stripe's
+  // invoices. Null on trialing rows (nothing paid yet) and on a snapshot that
+  // was never re-priced.
+  paidTotal: number | null;
 };
 
 export type MrrSnapshot = {
-  // Active subscriptions only — the revenue actually being collected.
+  // Active subscriptions only — the revenue actually being collected. At list
+  // price straight out of computeMrr; net of every discount (what members
+  // actually pay) once core/netMrr.ts applyNetPricing has re-priced it, which
+  // is what the admin card shows.
   estMrr: number;
+  // The same subscribers at their plans' list (or founding) prices, and how far
+  // below that they actually pay: sales, promos, save offers and older prices.
+  // Equal to estMrr, and 0, until the snapshot is re-priced.
+  listMrr: number;
+  discountMrr: number;
+  // How the re-priced figure was reached: subscribers priced from a paid
+  // invoice, in a free first period ($0), or at list because no invoice for
+  // their current plan has been imported yet. Null until re-priced.
+  netPricing: { fromInvoices: number; freePeriod: number; atList: number } | null;
   // Active + trialing. Trials have a card on file and convert by default,
   // so this is the "committed" pipeline view.
   committedMrr: number;
@@ -103,6 +121,9 @@ export type MrrSnapshot = {
   // couldn't be priced. Surfaced so the estimate stays honest rather than
   // silently dropping revenue.
   unpricedSubscribers: number;
+  // The two halves of unpricedSubscribers.
+  unpricedActive: number;
+  unpricedTrialing: number;
   // estMrr / activeSubscribers (0 when there are no active subscribers).
   arpu: number;
   targetMrr: number;
@@ -159,7 +180,7 @@ export function computeMrr(input: {
     } else {
       trialingSubscribers += b.count;
     }
-    breakdown.push({ ...b, monthlyEach, monthlyTotal });
+    breakdown.push({ ...b, monthlyEach, monthlyTotal, paidTotal: null });
   }
 
   activeSubscribers += unpricedActive;
@@ -188,10 +209,15 @@ export function computeMrr(input: {
 
   return {
     estMrr,
+    listMrr: estMrr,
+    discountMrr: 0,
+    netPricing: null,
     committedMrr,
     activeSubscribers,
     trialingSubscribers,
     unpricedSubscribers: unpricedActive + unpricedTrialing,
+    unpricedActive,
+    unpricedTrialing,
     arpu,
     targetMrr,
     targetGrossIncome: config.targetGrossIncome,
@@ -252,8 +278,13 @@ export function parseAmountTable(raw: string | undefined): AmountTable {
 // YYYY-MM-DD key (same axis as the signup series).
 export type MrrPoint = {
   day: string;
+  // What members were paying that day (core/netMrr.ts netMrrByDay).
   estMrr: number;
+  // estMrr plus the day's trials at their plans' list prices.
   committedMrr: number;
+  // The day's paying subscribers at list price, as the card estimated it
+  // before it read invoices. Null where no sample was stored for the day.
+  listMrr: number | null;
 };
 
 export type MrrTrend = {

@@ -17,6 +17,14 @@ import {
   type SubscriptionState,
 } from '@/core/pricing';
 import {
+  applyNetPricing,
+  monthsFromPeriod,
+  netMrrByDay,
+  type NetSubscriber,
+  type PaidInvoice,
+} from '@/core/netMrr';
+import { CADENCE_MONTHS } from '@/core/billingPlans';
+import {
   MAX_DAILY,
   MAX_HOURLY,
   etBucketKeys,
@@ -884,14 +892,22 @@ function currentPayingCounts(): {
 }
 
 // Build the income-replacement MRR snapshot from live subscriber rows.
-// Estimates MRR locally (no live Stripe call, matching the rest of this
-// page) by mapping each active/trialing subscriber's stripe_price_id to a
-// (tier, cadence) SKU and pricing it at the founding rate when the user is a
-// current founding member, otherwise list. Subscribers whose price id can't
-// be mapped are counted as `unpriced` and contribute $0 so the estimate
-// never silently inflates. Promo-rate subscribers fall back to list (the
-// per-user promo can't be reconstructed post-checkout), making this a small,
-// documented over-estimate — calibrate via MRR_PRICE_TABLE_JSON if needed.
+// Two passes, no live Stripe call (matching the rest of this page):
+//
+//   1. List price (core/pricing computeMrr): each active/trialing subscriber's
+//      stripe_price_id mapped to a (tier, cadence) SKU and priced at the
+//      founding rate when they are a current founding member, otherwise list.
+//      Subscribers whose price id can't be mapped are counted as `unpriced`
+//      and contribute $0, so the estimate never silently inflates.
+//   2. What they actually pay (core/netMrr applyNetPricing): the same
+//      subscribers re-priced from the invoices Stripe charged them
+//      (stripe_invoice_history, imported nightly by
+//      scripts/backfill-stripe-invoices.mts), so sale, promo, save-offer and
+//      founding discounts all count. Anyone with no imported invoice for their
+//      current plan yet stays at list, and the card says how many.
+//
+// The headline, progress and ARPU read the second figure; the first stays on
+// the card as "at list price" so the size of the discounts is visible.
 function mrrConfigFromEnv(): MrrConfig {
   const grossRaw = Number(process.env.MRR_TARGET_GROSS_INCOME);
   const marginRaw = Number(process.env.MRR_TARGET_MARGIN);
@@ -904,9 +920,87 @@ function mrrConfigFromEnv(): MrrConfig {
   };
 }
 
-function buildMrr(): MrrSnapshot {
+// Every paid billing-period invoice (first payments and renewals), each with
+// whatever was refunded on it and the number of months it pays for. Read once
+// per snapshot and shared by the card (what each member pays now) and the
+// trend chart (what members were paying on each past day). Empty, never
+// throwing, when the import has not run on this box yet: every subscriber
+// then prices at list, exactly as the card did before it read invoices.
+function readPaidInvoices(): PaidInvoice[] {
+  try {
+    const db = getDb();
+    const refunded = new Map<string, number>();
+    const addRefund = (invoiceId: string | null, cents: number) => {
+      if (!invoiceId || !(cents > 0)) return;
+      refunded.set(invoiceId, (refunded.get(invoiceId) ?? 0) + cents);
+    };
+    // A money-back request that failed moved no money; one still pending has
+    // not moved it yet.
+    for (const r of db
+      .prepare(
+        `SELECT first_invoice_id AS invoiceId, amount_refunded AS cents
+           FROM money_back_refunds
+          WHERE status = 'completed' AND first_invoice_id IS NOT NULL`,
+      )
+      .all() as Array<{ invoiceId: string | null; cents: number }>) {
+      addRefund(r.invoiceId, Number(r.cents) || 0);
+    }
+    for (const r of db
+      .prepare(
+        `SELECT invoice_id AS invoiceId, amount_refunded AS cents
+           FROM courtesy_refunds
+          WHERE invoice_id IS NOT NULL`,
+      )
+      .all() as Array<{ invoiceId: string | null; cents: number }>) {
+      addRefund(r.invoiceId, Number(r.cents) || 0);
+    }
+    const rows = db
+      .prepare(
+        `SELECT invoice_id AS invoiceId, subscription_id AS subscriptionId, price_id AS priceId,
+                billing_reason AS billingReason, amount_paid AS amountPaid,
+                period_start AS periodStart, period_end AS periodEnd, paid_at AS paidAt
+           FROM stripe_invoice_history
+          WHERE billing_reason IN ('subscription_create', 'subscription_cycle')`,
+      )
+      .all() as Array<{
+        invoiceId: string;
+        subscriptionId: string | null;
+        priceId: string | null;
+        billingReason: string | null;
+        amountPaid: number;
+        periodStart: string | null;
+        periodEnd: string | null;
+        paidAt: string;
+      }>;
+    return rows.map((r) => {
+      const sku = r.priceId ? priceIdToSku(r.priceId) : null;
+      return {
+        subscriptionId: r.subscriptionId,
+        priceId: r.priceId,
+        billingReason: r.billingReason,
+        amountPaidCents: Number(r.amountPaid) || 0,
+        refundedCents: refunded.get(r.invoiceId) ?? 0,
+        periodStart: r.periodStart,
+        periodEnd: r.periodEnd,
+        paidAt: r.paidAt,
+        months: sku ? CADENCE_MONTHS[sku.cadence] : monthsFromPeriod(r.periodStart, r.periodEnd),
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+function buildMrr(invoices: PaidInvoice[]): {
+  snapshot: MrrSnapshot;
+  // Subscriptions paying right now: the trend chart carries their newest
+  // invoice forward until the next one is imported.
+  activeSubscriptionIds: Set<string>;
+} {
   const config = mrrConfigFromEnv();
-  const buckets: SubscriberBucket[] = [];
+  const activeSubscriptionIds = new Set<string>();
+  const buckets = new Map<string, SubscriberBucket>();
+  const subscribers: NetSubscriber[] = [];
   let unpricedActive = 0;
   let unpricedTrialing = 0;
   try {
@@ -914,47 +1008,68 @@ function buildMrr(): MrrSnapshot {
     // lifetime 25%-off not yet applied). Post-lifetime founders fold into
     // `list` here; the lifetime coupon doesn't fire until ~12 months after
     // the first redemption, so this matches reality during the intro window.
+    //
+    // freePeriod = active on a subscription whose first period a discount
+    // covered in full, with nothing charged on it yet: the same test the
+    // headcount uses to file them under Free Trial (currentPayingCounts).
+    // They pay $0 this period, and Stripe raised no paid invoice to read.
     const rows = getDb()
       .prepare(
         `SELECT stripe_price_id AS priceId,
+                stripe_subscription_id AS subscriptionId,
                 subscription_status AS status,
                 CASE WHEN founding_member_started_at IS NOT NULL
                        AND founding_lifetime_applied_at IS NULL
                      THEN 1 ELSE 0 END AS founding,
-                COUNT(*) AS c
+                CASE WHEN free_first_period_subscription_id IS NOT NULL
+                       AND free_first_period_subscription_id = stripe_subscription_id
+                       AND (last_paid_subscription_id IS NULL
+                            OR last_paid_subscription_id <> stripe_subscription_id
+                            OR last_paid_invoice_at IS NULL)
+                     THEN 1 ELSE 0 END AS freePeriod
            FROM users
-          WHERE subscription_status IN ('active', 'trialing')
-          GROUP BY priceId, status, founding`,
+          WHERE subscription_status IN ('active', 'trialing')`,
       )
       .all() as Array<{
         priceId: string | null;
+        subscriptionId: string | null;
         status: string;
         founding: number;
-        c: number;
+        freePeriod: number;
       }>;
     for (const row of rows) {
-      const count = Number(row.c) || 0;
-      if (count <= 0) continue;
       const state: SubscriptionState = row.status === 'active' ? 'active' : 'trialing';
       const sku = row.priceId ? priceIdToSku(row.priceId) : null;
       if (!sku) {
-        if (state === 'active') unpricedActive += count;
-        else unpricedTrialing += count;
+        if (state === 'active') unpricedActive += 1;
+        else unpricedTrialing += 1;
         continue;
       }
-      buckets.push({
+      const rate = row.founding ? 'founding' : 'list';
+      const key = `${sku.tier}|${sku.cadence}|${rate}|${state}`;
+      const bucket = buckets.get(key);
+      if (bucket) bucket.count += 1;
+      else buckets.set(key, { tier: sku.tier, cadence: sku.cadence, rate, state, count: 1 });
+      if (state === 'active' && row.subscriptionId) activeSubscriptionIds.add(row.subscriptionId);
+      subscribers.push({
+        subscriptionId: row.subscriptionId,
+        priceId: row.priceId,
         tier: sku.tier,
         cadence: sku.cadence,
-        rate: row.founding ? 'founding' : 'list',
+        rate,
         state,
-        count,
+        freePeriod: Number(row.freePeriod) === 1,
       });
     }
   } catch {
     // On any query failure, fall through with empty buckets so the snapshot
     // still renders (estMrr 0) rather than 500-ing the admin page.
   }
-  return computeMrr({ buckets, unpricedActive, unpricedTrialing, config });
+  const atList = computeMrr({ buckets: [...buckets.values()], unpricedActive, unpricedTrialing, config });
+  return {
+    snapshot: applyNetPricing(atList, subscribers, invoices, config.amounts),
+    activeSubscriptionIds,
+  };
 }
 
 type MrrDaySample = {
@@ -1026,17 +1141,36 @@ function retainedDailyKeys(now: Date, storedDays: string[]): string[] {
   return generateDailyKeys(now, span);
 }
 
-// One MRR plot point per ET day, mirroring buildSignupSeries: re-sampling the
-// same day overwrites that day's point with the latest estimate; a new point
-// is only created once the day rolls over. Days with no sample carry the prior
-// day forward so the line stays continuous. The x-axis spans MAX_DAILY days by
-// default and widens to the earliest retained sample once history exceeds it.
-function buildMrrSeries(now: Date, current: MrrSnapshot): MrrPoint[] {
+// One MRR plot point per ET day. Two sources, because they answer different
+// questions:
+//
+//   * The STORE (data/mrr.json) keeps one sample per day of the list-price
+//     estimate, exactly as it always has: re-sampling the same day overwrites
+//     that day's sample, a new one is only created once the day rolls over,
+//     and days with no sample carry the prior day forward. It supplies the
+//     "at list price" line and each day's trials (committed minus paying).
+//     Kept at list on purpose: its history was written at list, so writing
+//     net values into it from today on would put a step in the line that is
+//     only a change of definition.
+//   * The INVOICES (core/netMrr netMrrByDay) supply what members were actually
+//     paying on each day, for the whole axis, so the paying line and the trend
+//     and projection built on it are net of discounts from the first day, not
+//     from whenever this shipped. Today's point is the card's own figure.
+//
+// The x-axis spans MAX_DAILY days by default and widens to the earliest
+// retained store sample once history exceeds it.
+function buildMrrSeries(
+  now: Date,
+  current: MrrSnapshot,
+  invoices: PaidInvoice[],
+  activeSubscriptionIds: ReadonlySet<string>,
+): MrrPoint[] {
   const today = etBucketKeys(now).day;
   const store = readMrrStore();
+  const trialsAtList = Math.max(0, current.committedMrr - current.estMrr);
   const sample: MrrDaySample = {
-    estMrr: current.estMrr,
-    committedMrr: current.committedMrr,
+    estMrr: current.listMrr,
+    committedMrr: current.listMrr + trialsAtList,
     activeSubscribers: current.activeSubscribers,
     trialingSubscribers: current.trialingSubscribers,
   };
@@ -1053,16 +1187,22 @@ function buildMrrSeries(now: Date, current: MrrSnapshot): MrrPoint[] {
   }
 
   const dailyKeys = retainedDailyKeys(now, Object.keys(store.days));
+  const netByDay = netMrrByDay(invoices, dailyKeys, (iso) => etBucketKeys(new Date(iso)).day, {
+    subscriptionIds: activeSubscriptionIds,
+    throughDay: today,
+  });
   const series: MrrPoint[] = [];
-  let last: MrrDaySample = {
-    estMrr: 0,
-    committedMrr: 0,
-    activeSubscribers: 0,
-    trialingSubscribers: 0,
-  };
+  let last: MrrDaySample | null = null;
   for (const day of dailyKeys) {
     if (store.days[day]) last = store.days[day];
-    series.push({ day, estMrr: last.estMrr, committedMrr: last.committedMrr });
+    const paying = day === today ? current.estMrr : netByDay.get(day) ?? 0;
+    const trials = last ? Math.max(0, last.committedMrr - last.estMrr) : 0;
+    series.push({
+      day,
+      estMrr: paying,
+      committedMrr: paying + trials,
+      listMrr: last ? last.estMrr : null,
+    });
   }
   return series;
 }
@@ -2107,8 +2247,9 @@ export function getSnapshot(): MonitoringSnapshot {
   const now = new Date();
   const hourlyKeys = generateHourlyKeys(now);
   const dailyKeys = generateDailyKeys(now, TRAFFIC_DAILY_DAYS);
-  const mrr = buildMrr();
-  const mrrSeries = buildMrrSeries(now, mrr);
+  const invoices = readPaidInvoices();
+  const { snapshot: mrr, activeSubscriptionIds } = buildMrr(invoices);
+  const mrrSeries = buildMrrSeries(now, mrr, invoices, activeSubscriptionIds);
   // Built once and shared: the projection reads both, and anchoring it to the
   // series' own last point is what makes the dashed line meet the solid one.
   const signups = buildSignupSeries(now);
