@@ -750,7 +750,6 @@ function freePeriodSkipFor(
   row: FreePeriodRow,
   charges: SubscriptionCharges,
   window: { startIso: string; endIso: string },
-  opts: { ignoreLatch?: boolean } = {},
 ): FreePeriodReminderSkip | null {
   return freePeriodReminderSkip({
     subscriptionStatus: row.subscription_status,
@@ -762,15 +761,58 @@ function freePeriodSkipFor(
     chargedOnSubscription: charges.charged,
     cadence: cadenceOfPrice(row.stripe_price_id),
     periodEndIso: row.current_period_end,
-    sentForSubscriptionId: opts.ignoreLatch ? null : row.free_period_reminder_sent_for,
+    sentForSubscriptionId: row.free_period_reminder_sent_for,
     windowStartIso: window.startIso,
     windowEndIso: window.endIso,
   });
 }
 
+// Compute the inclusive [low, high] ISO bounds around now+48h. SQLite
+// compares ISO strings lexicographically, which works because Stripe writes
+// strict ISO-8601 with the 'Z' suffix into current_period_end.
+//
+// The window reaches CATCH_UP_HOURS further back than the timer's cadence.
+// It used to be exactly as wide as the 6-hour cadence, but the timer's
+// random delay is drawn afresh each run and a catch-up run fires at boot, so
+// a trial ending between one run's lower edge and the next run's upper edge
+// was charged with no reminder (about 1 in 400 from the jitter alone, and
+// every trial ending during an outage). trial_reminder_email_sent_at already
+// keeps it to one email, so the extra reach costs nothing; the earliest a
+// late reminder can go out is 36 hours before the charge.
+const CATCH_UP_HOURS = 9;
+const nowMs = Date.now();
+const halfWindowMs = (cliArgs.windowHours * 3600_000) / 2;
+const targetMs = nowMs + TARGET_HOURS * 3600_000;
+const lowIso = new Date(targetMs - halfWindowMs - CATCH_UP_HOURS * 3600_000).toISOString();
+const highIso = new Date(targetMs + halfWindowMs).toISOString();
+
+// The same two bounds as hours before the charge (51 and 36 by default).
+const windowOpensHours = (Date.parse(highIso) - nowMs) / 3600_000;
+const windowClosesHours = (Date.parse(lowIso) - nowMs) / 3600_000;
+
+// For --render: what a timer run now would do with this member, the verdict
+// the send loop reaches (this window and the latch), and when the charge is
+// still further off than the window, when it comes into it. Whether Stripe has
+// anything to charge is the render's "Next invoice" line.
+function freePeriodTimerVerdict(row: FreePeriodRow, charges: SubscriptionCharges): string {
+  const skip = freePeriodSkipFor(row, charges, { startIso: lowIso, endIso: highIso });
+  if (skip === null) {
+    return `yes, if it ran now (the charge is ${windowClosesHours} to ${windowOpensHours} hours away)`;
+  }
+  if (skip !== 'outside_window') return `no — ${FREE_PERIOD_REMINDER_SKIP_LABELS[skip]}`;
+  const periodEndMs = Date.parse(row.current_period_end);
+  if (!Number.isFinite(periodEndMs)) return `no — the period end (${row.current_period_end}) is not a date`;
+  if (periodEndMs > Date.parse(highIso)) {
+    const opensIso = new Date(periodEndMs - windowOpensHours * 3600_000).toISOString();
+    return `not yet — at its first run after ${opensIso}, ${windowOpensHours} hours before the charge`;
+  }
+  return `no — the charge is less than ${windowClosesHours} hours away, past its window`;
+}
+
 // --render for a member inside a free first period: the free-period reminder
-// they would get, built and written exactly as the send loop would, with the
-// window and the latch ignored like the trial render.
+// they would get, built and written exactly as the send loop would. The email
+// ignores the window and the latch, like the trial render, so it can be
+// previewed any time; the "Timer sends" line does not (freePeriodTimerVerdict).
 async function renderFreePeriodReminder(row: FreePeriodRow, charges: SubscriptionCharges): Promise<never> {
   const stripeForRender: Stripe | null = STRIPE_SECRET_KEY ? new Stripe(STRIPE_SECRET_KEY) : null;
   if (!stripeForRender) {
@@ -793,13 +835,6 @@ async function renderFreePeriodReminder(row: FreePeriodRow, charges: Subscriptio
     moneyBack: next?.moneyBack ?? false,
     severalPeriods: charges.freeRenewal,
   });
-  const skip = freePeriodSkipFor(
-    row,
-    charges,
-    { startIso: row.current_period_end, endIso: row.current_period_end },
-    { ignoreLatch: true },
-  );
-
   const outDir = cliArgs.out ?? os.tmpdir();
   const safeName = row.email.replace(/[^a-zA-Z0-9._-]/g, '_');
   const htmlPath = path.join(outDir, `zerogex-free-period-reminder-${safeName}.html`);
@@ -817,7 +852,7 @@ async function renderFreePeriodReminder(row: FreePeriodRow, charges: Subscriptio
         : 'the first billing period'
     }`,
   );
-  console.log(`Timer sends:   ${skip ? `no — ${FREE_PERIOD_REMINDER_SKIP_LABELS[skip]}` : 'yes, inside its window'}`);
+  console.log(`Timer sends:   ${freePeriodTimerVerdict(row, charges)}`);
   console.log(
     `Already sent:  ${row.free_period_reminder_sent_for === row.stripe_subscription_id ? 'yes, for this subscription' : 'no'}`,
   );
@@ -968,25 +1003,6 @@ if (cliArgs.render) {
   console.log(text);
   process.exit(0);
 }
-
-// Compute the inclusive [low, high] ISO bounds around now+48h. SQLite
-// compares ISO strings lexicographically, which works because Stripe writes
-// strict ISO-8601 with the 'Z' suffix into current_period_end.
-//
-// The window reaches CATCH_UP_HOURS further back than the timer's cadence.
-// It used to be exactly as wide as the 6-hour cadence, but the timer's
-// random delay is drawn afresh each run and a catch-up run fires at boot, so
-// a trial ending between one run's lower edge and the next run's upper edge
-// was charged with no reminder (about 1 in 400 from the jitter alone, and
-// every trial ending during an outage). trial_reminder_email_sent_at already
-// keeps it to one email, so the extra reach costs nothing; the earliest a
-// late reminder can go out is 36 hours before the charge.
-const CATCH_UP_HOURS = 9;
-const nowMs = Date.now();
-const halfWindowMs = (cliArgs.windowHours * 3600_000) / 2;
-const targetMs = nowMs + TARGET_HOURS * 3600_000;
-const lowIso = new Date(targetMs - halfWindowMs - CATCH_UP_HOURS * 3600_000).toISOString();
-const highIso = new Date(targetMs + halfWindowMs).toISOString();
 
 type UserRow = {
   id: string;

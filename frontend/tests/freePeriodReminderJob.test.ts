@@ -177,7 +177,7 @@ test('--render shows the copy that names the charge, without sending or writing'
   const result = run(f, 'send-trial-reminders.mts', ['--render', 'free-month@example.com', '--out', dir], stripeAnswers());
   assert.equal(result.status, 0, result.stderr + result.stdout);
   assert.match(result.stdout, /Rendered free-period reminder for free-month@example\.com/);
-  assert.match(result.stdout, /^Timer sends: +yes, inside its window$/m);
+  assert.match(result.stdout, /^Timer sends: +yes, if it ran now \(the charge is 36 to 51 hours away\)$/m);
   assert.match(result.stdout, /^Subject: +Your free month of ZeroGEX ends in 2 days$/m);
   assert.match(result.stdout, /Your paid subscription will begin at \$59\.00\/month using your Visa card ending in 4242\./);
   assert.ok(fs.existsSync(`${dir}/zerogex-free-period-reminder-free-month_example.com.html`));
@@ -185,6 +185,38 @@ test('--render shows the copy that names the charge, without sending or writing'
   assert.deepEqual(sentTo(f), []);
   assert.equal(column(f, id, 'free_period_reminder_sent_for'), null);
   assert.equal(auditCount(f, 'free_period_reminder_email_sent', id), 0);
+});
+
+test('--render says what the timer would do now, not just that the member qualifies', { skip: sqlite3Missing }, (t) => {
+  const f = fixture(t, 'render-timing');
+  // Days before the charge, the way a member is previewed on the day they are
+  // asked about: the copy renders all the same, and the timer's turn is later.
+  const daysAhead = at(5 * DAY);
+  freeMonthMember(f, 'days-ahead@example.com', { current_period_end: daysAhead });
+  freeMonthMember(f, 'too-late@example.com', { stripe_subscription_id: 'sub_late', current_period_end: at(20 * HOUR) });
+  freeMonthMember(f, 'reminded@example.com', {
+    stripe_subscription_id: 'sub_reminded',
+    free_period_reminder_sent_for: 'sub_reminded',
+  });
+
+  const render = (email: string): string => {
+    const result = run(f, 'send-trial-reminders.mts', ['--render', email, '--out', dir], { env: PRICES });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    assert.match(result.stdout, new RegExp(`^Rendered free-period reminder for ${email.replace(/\./g, '\\.')} `, 'm'));
+    return result.stdout;
+  };
+  const windowOpens = new Date(Date.parse(daysAhead) - 51 * HOUR).toISOString();
+  const ahead = render('days-ahead@example.com');
+  assert.ok(
+    ahead.includes(`Timer sends:   not yet — at its first run after ${windowOpens}, 51 hours before the charge\n`),
+    ahead,
+  );
+  assert.match(render('too-late@example.com'), /^Timer sends: +no — the charge is less than 36 hours away, past its window$/m);
+  const reminded = render('reminded@example.com');
+  assert.match(reminded, /^Timer sends: +no — already reminded for this subscription$/m);
+  assert.match(reminded, /^Already sent: +yes, for this subscription$/m);
+
+  assert.deepEqual(sentTo(f), []);
 });
 
 test('--yes: one reminder naming the charge, latched to the subscription, never sent twice', { skip: sqlite3Missing }, async (t) => {
@@ -338,7 +370,7 @@ test('--render a member several free months in shows the free-period wording', {
   assert.equal(result.status, 0, result.stderr + result.stdout);
   assert.match(result.stdout, /Rendered free-period reminder for three-free@example\.com/);
   assert.match(result.stdout, /^Free so far: +more than one billing period/m);
-  assert.match(result.stdout, /^Timer sends: +yes, inside its window$/m);
+  assert.match(result.stdout, /^Timer sends: +yes, if it ran now \(the charge is 36 to 51 hours away\)$/m);
   assert.match(result.stdout, /^Subject: +Your free period on ZeroGEX ends in 2 days$/m);
   assert.deepEqual(sentTo(f), []);
 });
