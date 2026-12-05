@@ -667,10 +667,45 @@ test('each free renewal is counted once, however many rows record it', () => {
     readSubscriptionCharges('sub_free', { invoicePaidMessages: [noId, noId], importedInvoices: NO_IMPORT }).freeRenewals,
     1,
   );
-  // A $0 plan change is not a renewal.
+});
+
+test('a trial a plan switch ended on a free month has that bill as its free period', () => {
+  // Switching plans early in the trial ends it there and then
+  // (app/api/billing/change-plan/route.ts, trial_end 'now'), and the switch
+  // keeps the pending refer-a-friend month or once-only code
+  // (core/switchDiscounts.ts), so the plan-change bill for the new plan is $0
+  // and the first real charge comes a month later.
+  const switchedOntoFreeMonth = [
+    invoicePaid({ id: 'in_trial', sub: 'sub_trial', amount: 0, reason: 'subscription_create', total: 0 }),
+    invoicePaid({ id: 'in_switch', sub: 'sub_trial', amount: 0, reason: 'subscription_update', total: 0 }),
+  ];
+  assert.deepEqual(
+    readSubscriptionCharges('sub_trial', { invoicePaidMessages: switchedOntoFreeMonth, importedInvoices: NO_IMPORT }),
+    { charged: false, freeRenewals: 1 },
+  );
+  // A redelivered webhook writes the row again: still one free period.
+  assert.deepEqual(
+    readSubscriptionCharges('sub_trial', {
+      invoicePaidMessages: [...switchedOntoFreeMonth, switchedOntoFreeMonth[1]],
+      importedInvoices: NO_IMPORT,
+    }),
+    { charged: false, freeRenewals: 1 },
+  );
+  // A switch that charged for the new plan was the first payment.
+  assert.deepEqual(
+    readSubscriptionCharges('sub_trial', {
+      invoicePaidMessages: [
+        switchedOntoFreeMonth[0],
+        invoicePaid({ id: 'in_switch', sub: 'sub_trial', amount: 5900, reason: 'subscription_update', total: 5900 }),
+      ],
+      importedInvoices: NO_IMPORT,
+    }),
+    { charged: true, freeRenewals: 0 },
+  );
+  // A $0 invoice drawn by hand bills no period of the plan.
   assert.equal(
-    readSubscriptionCharges('sub_free', {
-      invoicePaidMessages: [invoicePaid({ id: 'in_u', sub: 'sub_free', amount: 0, reason: 'subscription_update' })],
+    readSubscriptionCharges('sub_trial', {
+      invoicePaidMessages: [invoicePaid({ id: 'in_x', sub: 'sub_trial', amount: 0, reason: 'manual', total: 0 })],
       importedInvoices: NO_IMPORT,
     }).freeRenewals,
     0,
