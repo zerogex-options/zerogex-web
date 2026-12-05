@@ -155,7 +155,8 @@ test('a deleted account says so under its creation date, whichever spelling foun
       run.stdout,
       new RegExp(
         '^ {2}Account created +2026-09-15T12:00:00\\.000Z\\n' +
-          ' {2}Account deleted +YES — 2026-11-20T15:30:00\\.000Z: cannot sign in, and signing up again with this inbox is refused\\n' +
+          ' {2}Account deleted +YES — 2026-11-20T15:30:00\\.000Z: cannot sign in, and signing up again with this inbox ' +
+          'is refused\\. make restore-account brings it back\\n' +
           ' {2}Email verified ',
         'm',
       ),
