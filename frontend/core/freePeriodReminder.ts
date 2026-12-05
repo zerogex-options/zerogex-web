@@ -53,7 +53,11 @@
 //     holds the subscription id it went out for). A subscription has one first
 //     payment, so this is once per free period however many billing periods it
 //     lasts; a member who comes back later on a new subscription that opens free
-//     is reminded again.
+//     is reminded again. A reminder the job had to send without Stripe
+//     confirming the charge sets no latch: the period end it announced may turn
+//     out free (a code 100% off for several months), and the reminder before
+//     the real charge must still go out. That one is kept to once per period
+//     end instead (remindedPeriodEnds).
 //   - The period end, when the first real charge is attempted, falls inside the
 //     send window: the trial reminder's window, passed in by the job.
 //
@@ -92,6 +96,13 @@ export type FreePeriodReminderInput = {
   periodEndIso: string | null;
   // users.free_period_reminder_sent_for.
   sentForSubscriptionId: string | null;
+  // The period ends a reminder has already gone out for on this subscription:
+  // the job's own free_period_reminder_email_sent audit rows. Only one sent
+  // without the latch changes anything (the latch rules out the rest): when
+  // Stripe cannot confirm the charge on the last run before a period end, the
+  // job sends without the amount and sets no latch, and this keeps that to one
+  // email per period end.
+  remindedPeriodEnds: readonly string[];
   // The send window, inclusive at both ends.
   windowStartIso: string;
   windowEndIso: string;
@@ -104,6 +115,7 @@ export type FreePeriodReminderSkip =
   | 'canceling'
   | 'renewal_reminder_covers'
   | 'already_sent'
+  | 'already_sent_for_period'
   | 'outside_window';
 
 // What each skip means, for the job's dry-run listing.
@@ -114,6 +126,8 @@ export const FREE_PERIOD_REMINDER_SKIP_LABELS: Record<FreePeriodReminderSkip, st
   canceling: 'scheduled to cancel, so nothing is charged',
   renewal_reminder_covers: 'quarterly or annual: the renewal reminder gives notice 7 or 30 days ahead',
   already_sent: 'already reminded for this subscription',
+  already_sent_for_period:
+    'already reminded before this period end, without the amount, since Stripe could not confirm the charge',
   outside_window: 'the period does not end inside this window',
 };
 
@@ -188,6 +202,9 @@ export function freePeriodReminderSkip(input: FreePeriodReminderInput): FreePeri
 
   if (!input.periodEndIso) return 'outside_window';
   const periodEndMs = Date.parse(input.periodEndIso);
+  if (Number.isFinite(periodEndMs) && input.remindedPeriodEnds.some((iso) => Date.parse(iso) === periodEndMs)) {
+    return 'already_sent_for_period';
+  }
   const startMs = Date.parse(input.windowStartIso);
   const endMs = Date.parse(input.windowEndIso);
   if (![periodEndMs, startMs, endMs].every(Number.isFinite)) return 'outside_window';

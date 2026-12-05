@@ -49,6 +49,7 @@ function freeMonth(overrides: Partial<FreePeriodReminderInput> = {}): FreePeriod
     cadence: 'monthly',
     periodEndIso: iso(NOW + 48 * HOUR),
     sentForSubscriptionId: null,
+    remindedPeriodEnds: [],
     ...WINDOW,
     ...overrides,
   };
@@ -291,6 +292,25 @@ test('once per free period: latched to the subscription it went out for', () => 
   assert.equal(freePeriodReminderSkip(freeMonth({ sentForSubscriptionId: 'sub_free' })), 'already_sent');
   // Sent for an earlier free subscription: a new one that opens free is reminded again.
   assert.equal(freePeriodReminderSkip(freeMonth({ sentForSubscriptionId: 'sub_old' })), null);
+});
+
+test('a reminder sent without the charge holds back only its own period end', () => {
+  // Stripe could not confirm the charge on the last run before this period
+  // end, so the job sent without the amount and set no latch.
+  const periodEnd = iso(NOW + 48 * HOUR);
+  assert.equal(freePeriodReminderSkip(freeMonth({ remindedPeriodEnds: [periodEnd] })), 'already_sent_for_period');
+  // The same instant, written without the milliseconds.
+  assert.equal(
+    freePeriodReminderSkip(freeMonth({ remindedPeriodEnds: [periodEnd.replace('.000Z', 'Z')] })),
+    'already_sent_for_period',
+  );
+  // That period end turned out free (a code 100% off for several months), so
+  // the reminder before the next one, the real charge, still goes out.
+  const monthBefore = iso(NOW + 48 * HOUR - 30 * 24 * HOUR);
+  assert.equal(
+    freePeriodReminderSkip(freeMonth({ freeRenewalsOnSubscription: 1, remindedPeriodEnds: [monthBefore] })),
+    null,
+  );
 });
 
 test('only when the period ends inside the window, bounds included', () => {
