@@ -47,11 +47,13 @@ export type SubscriberBucketInput = {
   lastPaidSubscriptionId: string | null;
   lastPaidInvoiceAt: string | null;
   // The subscription whose FIRST billing period was free, if any
-  // (users.free_first_period_subscription_id): it opened on a $0 invoice with
-  // no trial, because a discount covered the whole first period — the
-  // refer-a-friend "first month free" on a plan paid up front, or a 100%-off
-  // promotion code typed at checkout. Stamped by the Stripe webhook, and once by
-  // the migration in core/db.ts for subscriptions that predate it.
+  // (users.free_first_period_subscription_id), because a discount covered all
+  // of it. Either it opened on a $0 invoice with no trial (the refer-a-friend
+  // "first month free" on a plan paid up front, or a 100%-off promotion code
+  // typed at checkout), or a trial ended into it (the same first month free on
+  // the trial plan, which lands on the invoice that ends the trial). Stamped by
+  // the Stripe webhook when that invoice is paid, and once by the migration in
+  // core/db.ts for subscriptions that opened free before it.
   //
   // Such a member has access and an `active` subscription, has paid nothing,
   // and has no charge in flight either: the first real charge is a whole period
@@ -119,8 +121,9 @@ export function subscriptionPaidAt(input: {
 
 /**
  * Whether the member is inside a free first period that has not ended in a
- * payment: the subscription they are on opened with a $0 invoice and no trial
- * (see SubscriberBucketInput.freeFirstPeriodSubscriptionId), and no invoice has
+ * payment: a discount covered the first billing period of the subscription they
+ * are on, from signup or after a trial (see
+ * SubscriberBucketInput.freeFirstPeriodSubscriptionId), and no invoice has
  * cleared on it since. Once one does, they are an ordinary paying member and
  * this never speaks for them again.
  *
@@ -227,9 +230,9 @@ export function classifySubscriberBucket(input: SubscriberBucketInput): Subscrib
     if (freeFirstPeriod) {
       return verdict(
         'freeTrial',
-        'active, but its first period was free: it opened on a $0 invoice with no trial (a referral month ' +
-          'or a 100%-off code), so nothing has been charged yet — the first real charge comes when the ' +
-          'period renews',
+        'active, but its first period was free: a discount covered it (a referral month or a 100%-off ' +
+          'code, from signup or after a trial), so nothing has been charged yet — the first real charge ' +
+          'comes when the period renews',
       );
     }
     // Naming the stale pointer matters here: "active but never paid" reads as a
@@ -493,10 +496,10 @@ export type LedgerEvidence = {
   trialSwitches?: LedgerTrialSwitchEvent[];
   noCardTrials?: LedgerNoCardTrial[];
   // Subscriptions whose first period was free (users.free_first_period_subscription_id,
-  // the same pointer the chart reads): they opened on a $0 invoice with no trial.
-  // Read as set membership, like a refund: it is a fact about how the
-  // subscription began, and it decides what its `active` means — a free period
-  // with nothing paid and nothing in flight, not a charge pending.
+  // the same pointer the chart reads): a discount covered it, from signup or
+  // after a trial. Read as set membership, like a refund: it is a fact about how
+  // the subscription's billing began, and it decides what its `active` means — a
+  // free period with nothing paid and nothing in flight, not a charge pending.
   freeFirstPeriods?: string[];
 };
 
@@ -684,12 +687,13 @@ export function buildSubscriberLedger(
   for (const trial of evidence.noCardTrials ?? []) {
     if (trial.subId) noCardTrials.set(trial.subId, trial);
   }
-  // Subscriptions that opened on a free first period. Fed to the classifier as
-  // the same pointer the chart reads, so the two cannot disagree on a bucket.
+  // Subscriptions whose first period was free. Fed to the classifier as the same
+  // pointer the chart reads, so the two cannot disagree on a bucket.
   const freeFirstPeriodSubs = new Set(evidence.freeFirstPeriods ?? []);
   // For the wording only: a subscription that was ever `trialing` keeps the
-  // trial's words whatever the pointer says. (Neither writer records a trial as
-  // a free period; this is only so a bad pointer cannot make a row read wrong.)
+  // trial's words whatever the pointer says. The webhook marks one only once its
+  // trial has ended into a free period, and its rows still read right as a
+  // trial's: it started as one, and its first charge is the first after it.
   const onFreeFirstPeriod = (s: SubState): boolean =>
     freeFirstPeriodSubs.has(s.subId) && !s.sawTrial;
 

@@ -6,6 +6,7 @@ import {
   freePeriodReminderSkip,
   freePeriodsOnSubscription,
   isFreePeriodReminderDue,
+  openedOnFreePeriod,
   renewalReminderCovers,
   severalFreePeriods,
   type FreePeriodReminderInput,
@@ -42,6 +43,7 @@ function freeMonth(overrides: Partial<FreePeriodReminderInput> = {}): FreePeriod
     pausedUntil: null,
     stripeSubscriptionId: 'sub_free',
     freeFirstPeriodSubscriptionId: 'sub_free',
+    trialedOnSubscription: false,
     chargedOnSubscription: false,
     freeRenewalsOnSubscription: 0,
     cadence: 'monthly',
@@ -121,6 +123,7 @@ test('a code free for several months keeps the member due through its $0 renewal
   const freeTime = {
     stripeSubscriptionId: 'sub_free',
     freeFirstPeriodSubscriptionId: 'sub_free',
+    trialedOnSubscription: false,
     chargedOnSubscription: charges.charged,
     freeRenewalsOnSubscription: charges.freeRenewals,
   };
@@ -146,6 +149,7 @@ test('awaitingFirstCharge: a free period and nothing taken since, on the subscri
   const base = {
     stripeSubscriptionId: 'sub_free',
     freeFirstPeriodSubscriptionId: 'sub_free',
+    trialedOnSubscription: false,
     chargedOnSubscription: false,
     freeRenewalsOnSubscription: 0,
   };
@@ -154,8 +158,8 @@ test('awaitingFirstCharge: a free period and nothing taken since, on the subscri
   assert.equal(awaitingFirstCharge({ ...base, freeFirstPeriodSubscriptionId: 'sub_old' }), false);
   assert.equal(awaitingFirstCharge({ ...base, freeFirstPeriodSubscriptionId: null }), false);
   assert.equal(awaitingFirstCharge({ ...base, stripeSubscriptionId: null }), false);
-  // A trial whose first bill after it was $0: no column marks it, the free
-  // renewal does.
+  // A trial whose first bill after it was $0, unmarked (as one is whose free
+  // month began before the webhook marked them): the free renewal decides.
   const trial = { ...base, freeFirstPeriodSubscriptionId: null, freeRenewalsOnSubscription: 1 };
   assert.equal(awaitingFirstCharge(trial), true);
   assert.equal(awaitingFirstCharge({ ...trial, chargedOnSubscription: true }), false);
@@ -193,6 +197,7 @@ test('how many periods were free: the opening one if it was, and each $0 renewal
   const opened = {
     stripeSubscriptionId: 'sub_free',
     freeFirstPeriodSubscriptionId: 'sub_free',
+    trialedOnSubscription: false,
     chargedOnSubscription: false,
     freeRenewalsOnSubscription: 0,
   };
@@ -206,6 +211,37 @@ test('how many periods were free: the opening one if it was, and each $0 renewal
   assert.equal(severalFreePeriods({ ...trial, freeRenewalsOnSubscription: 3 }), true, 'a longer code after a trial');
   assert.equal(freePeriodsOnSubscription({ ...trial, freeRenewalsOnSubscription: 0 }), 0);
   assert.equal(freePeriodsOnSubscription({ ...opened, stripeSubscriptionId: null }), 0);
+});
+
+test('a trial the webhook marked once it ended into its free month counts that month once', () => {
+  // The webhook marks the trial in free_first_period_subscription_id when the
+  // trial ends into the referral month, so the admin headcount counts the member
+  // on Free Trial. That month is the trial's first $0 renewal, counted already:
+  // the marker adds no period, and the email still says "your free month".
+  const marked = {
+    stripeSubscriptionId: 'sub_trial',
+    freeFirstPeriodSubscriptionId: 'sub_trial',
+    trialedOnSubscription: true,
+    chargedOnSubscription: false,
+    freeRenewalsOnSubscription: 1,
+  };
+  assert.equal(openedOnFreePeriod(marked), false, 'it opened on its trial');
+  assert.equal(freePeriodsOnSubscription(marked), 1);
+  assert.equal(severalFreePeriods(marked), false, 'the referral month after a trial: "your free month"');
+  assert.equal(awaitingFirstCharge(marked), true);
+  assert.equal(awaitingFirstCharge({ ...marked, chargedOnSubscription: true }), false);
+  assert.equal(severalFreePeriods({ ...marked, freeRenewalsOnSubscription: 3 }), true, 'a longer code after a trial');
+  assert.equal(freePeriodReminderSkip(freeMonth({ tier: 'basic', ...marked })), null, 'due, as an unmarked one is');
+
+  // The same marker on a subscription that never trialed is the period it
+  // opened with, and a $0 renewal after it makes two.
+  const openedFree = { ...marked, trialedOnSubscription: false };
+  assert.equal(openedOnFreePeriod(openedFree), true);
+  assert.equal(freePeriodsOnSubscription(openedFree), 2);
+  assert.equal(severalFreePeriods(openedFree), true);
+  // And a trial is no opening free period whatever the column says.
+  assert.equal(openedOnFreePeriod({ ...marked, freeFirstPeriodSubscriptionId: null }), false);
+  assert.equal(openedOnFreePeriod({ ...openedFree, stripeSubscriptionId: null }), false);
 });
 
 test('nothing is charged while paused or set to cancel, so no notice', () => {

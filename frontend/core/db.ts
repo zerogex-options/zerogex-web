@@ -731,18 +731,20 @@ function initDb(): DatabaseSync {
     ).run();
   }
 
-  // The subscription whose FIRST billing period was free: it opened on a $0
-  // invoice with no trial, because a discount covered the whole period — the
+  // The subscription whose FIRST billing period was free, because a discount
+  // covered the whole period: it opened on a $0 invoice with no trial (the
   // refer-a-friend first month free on a plan paid up front, or a 100%-off
-  // promotion code. A POINTER, like last_paid_subscription_id, compared with
+  // promotion code), or a trial ended into it (the same first month free on the
+  // trial plan). A POINTER, like last_paid_subscription_id, compared with
   // stripe_subscription_id at read time. The Stripe webhook stamps it when that
-  // opening invoice is paid (maybeStampFirstPayment); nothing clears it, and it
-  // only speaks while no invoice has cleared on the subscription it names
+  // invoice is paid (maybeStampFirstPayment); nothing clears it, and it only
+  // speaks while no invoice has cleared on the subscription it names
   // (inUnpaidFreeFirstPeriod in core/subscriberBucket.ts).
   //
-  // Monitoring only: the admin headcount counts such a member on Free Trial
-  // until a real charge clears, instead of on Converting (a charge in flight)
-  // for the whole free period. Nothing in billing or access reads it.
+  // The admin headcount counts such a member on Free Trial until a real charge
+  // clears, instead of on Converting (a charge in flight) for the whole free
+  // period, and the free-period reminder gives them notice before that charge
+  // (core/freePeriodReminder.ts). Nothing in billing or access reads it.
   //
   // Backfilled ONCE from the audit trail, gated on the column having just been
   // added like the pointer backfills above. Guarded rather than allowed to
