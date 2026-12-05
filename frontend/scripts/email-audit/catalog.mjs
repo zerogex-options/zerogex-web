@@ -195,7 +195,7 @@ export const CATALOG = {
     latch: 'renewal_reminder_sent_for — stores the current_period_end it was sent for, so the next period re-arms it',
     optOut: 'None (auto-renewal notice)', foh: false,
     source: 'core/mailer.ts buildRenewalReminderEmail · core/renewalReminder.ts · scripts/send-renewal-reminders.mts',
-    notes: "The auto-renewal notice the pricing page promises. Quotes the exact amount from Stripe's upcoming-invoice preview (discounts applied), or names no figure when that read fails. Monthly plans are never reminded.",
+    notes: "The auto-renewal notice the pricing page promises. Quotes the exact amount from Stripe's upcoming-invoice preview (discounts applied), or names no figure when that read fails. Monthly plans are never reminded. After a free first quarter or year (a 100%-off code, nothing paid yet) it is worded as the first payment instead of a renewal, and adds the 7-day money-back paragraph when the subscription was sold under the guarantee.",
   },
   'plan-offer': {
     group: 'billing', title: 'First-month plan offer (annual / quarterly)', channel: 'member', autoSends: true,
