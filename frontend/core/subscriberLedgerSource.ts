@@ -25,6 +25,7 @@ import {
   type LedgerTrialSwitchEvent,
 } from './subscriberBucket.ts';
 import {
+  invoiceRowBilledNothing,
   isSubscriptionPaymentEvidence,
   SUBSCRIPTION_PAYMENT_AUDIT_TYPES,
 } from './subscriptionPayments.ts';
@@ -99,6 +100,10 @@ export type SubscriptionPaymentRow = {
   // The invoice's billing_reason, when the row is an invoice row that names one
   // (stripe_invoice_paid); null for the account-level first-payment stamp.
   billingReason: string | null;
+  // The invoice BILLED NOTHING: a discount took its whole amount off, so it was
+  // settled without money moving (invoiceRowBilledNothing). Only an invoice row
+  // recorded with its total can say so; anything else reads false.
+  billedNothing: boolean;
 };
 
 export function readSubscriptionPayments(
@@ -131,6 +136,7 @@ export function readSubscriptionPayments(
       email: row.email,
       createdAt: row.created_at,
       billingReason: row.message.match(/\bbilling_reason=([a-z_]+)/)?.[1] ?? null,
+      billedNothing: row.type === 'stripe_invoice_paid' && invoiceRowBilledNothing(row.message),
     });
   }
   return out;
@@ -200,6 +206,7 @@ export function readSubscriberLedgerRows(
     email: row.email,
     at: toIsoInstant(row.createdAt),
     billingReason: row.billingReason,
+    billedNothing: row.billedNothing,
   }));
 
   // Subscriptions an orphan recovery created to carry an already-paid period.

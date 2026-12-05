@@ -93,8 +93,12 @@ import {
   isTrialConversionInvoice,
   isWithinTrialConversionWindow,
 } from '@/core/trialDunning';
-import { subscriptionPaidAt } from '@/core/subscriberBucket';
-import { acceptsSubscriptionPaymentStamp, isFreeFirstPeriodInvoice } from '@/core/subscriptionPayments';
+import { inUnpaidFreeFirstPeriod, subscriptionPaidAt } from '@/core/subscriberBucket';
+import {
+  acceptsSubscriptionPaymentStamp,
+  billedNothing,
+  isFreeFirstPeriodInvoice,
+} from '@/core/subscriptionPayments';
 import { derivePauseState } from '@/core/subscriptionPause';
 import { classifyPaymentSetup, paymentSetupGateApplies } from '@/core/paymentSetup';
 import { formatCancellationReasonSuffix } from '@/core/cancellationReason';
@@ -1901,14 +1905,24 @@ function recordFreeFirstPeriod(invoice: Stripe.Invoice, customerId: string, subI
 // the funnel event, the ad-platform purchase conversion — has to key off a paid
 // invoice instead, or it counts the trials that are about to decline.
 //
-// Which invoices count: any paid SUBSCRIPTION invoice except a $0 one that opens
-// the subscription. That is the invoice Stripe raises to open a trial, and also
-// the first invoice of a plan paid up front when a discount covers the whole
-// first period (the refer-a-friend first month free, a 100%-off code): no money
-// moved on either, and the second is recorded separately as a free first period
-// (recordFreeFirstPeriod above). A conversion invoice fully covered by a banked
-// referral credit settles at $0 and still counts — the month was bought, just
-// not with the member's card.
+// Which invoices count: any paid SUBSCRIPTION invoice except
+//   • a $0 one that opens the subscription. That is the invoice Stripe raises to
+//     open a trial, and also the first invoice of a plan paid up front when a
+//     discount covers the whole first period (the refer-a-friend first month
+//     free, a 100%-off code): no money moved on either, and the second is
+//     recorded separately as a free first period (recordFreeFirstPeriod above);
+//   • any later one that BILLED NOTHING (billedNothing in
+//     core/subscriptionPayments.ts): a discount took its whole amount off. The
+//     renewals inside a 100%-off code's free months are the case that matters:
+//     counting the first of them booked a purchase with the ad platform and the
+//     funnel and told `make diagnose-user` money was collected, months before
+//     any was (and, on a subscription that opened free, moved the member onto
+//     Full Subscriber). The first invoice that bills something does all of that
+//     instead.
+// A conversion invoice fully covered by a banked referral credit settles at $0
+// and still counts — the month was bought, just not with the member's card. Its
+// total is above $0 (credit is applied after the total), which is what tells it
+// apart from a discount's.
 //
 // The CAS UPDATE (NULL -> stamp) makes this exactly-once per account no matter
 // how many renewals land or how often Stripe redelivers, which is also what
@@ -1929,6 +1943,25 @@ async function maybeStampFirstPayment(invoice: Stripe.Invoice): Promise<void> {
 
   const user = findUserByCustomerId(customerId);
   if (!user) return;
+
+  if (billedNothing({ amountPaid: invoice.amount_paid, total: invoice.total })) {
+    // Never the account's first payment, and never reported as a purchase.
+    //
+    // The per-subscription record below still moves for it, as it always has:
+    // the invoice is settled, so no charge is in flight on the subscription,
+    // and the cancellation acknowledgment reads it exactly that way. The one
+    // exception is a subscription that opened free and has not been charged
+    // since: its free period simply runs on through this bill, so the member
+    // stays on the admin chart's Free Trial line until a bill takes money.
+    const freePeriodRunsOn = inUnpaidFreeFirstPeriod({
+      stripeSubscriptionId: subId,
+      lastPaidSubscriptionId: user.last_paid_subscription_id,
+      lastPaidInvoiceAt: user.last_paid_invoice_at,
+      freeFirstPeriodSubscriptionId: user.free_first_period_subscription_id,
+    });
+    if (!freePeriodRunsOn) stampSubscriptionPayment(user, subId);
+    return;
+  }
 
   // Per-SUBSCRIPTION record, written FIRST and deliberately above the
   // once-per-account short-circuit below — a returning member's second
@@ -2948,7 +2981,7 @@ export async function POST(request: NextRequest) {
             type: 'stripe_invoice_paid',
             userId: paidUser.id,
             email: paidUser.email,
-            message: `Invoice ${invoice.id} paid for sub ${paidSubId} amount=${invoice.amount_paid} billing_reason=${invoice.billing_reason ?? 'unknown'} period_end=${periodEnd ?? 'unknown'} price=${paidUser.stripe_price_id ?? 'unknown'}`,
+            message: `Invoice ${invoice.id} paid for sub ${paidSubId} amount=${invoice.amount_paid} billing_reason=${invoice.billing_reason ?? 'unknown'} period_end=${periodEnd ?? 'unknown'} price=${paidUser.stripe_price_id ?? 'unknown'} total=${typeof invoice.total === 'number' ? invoice.total : 'unknown'}`,
           });
         }
         // The money arrived after all: close out every declined attempt on this

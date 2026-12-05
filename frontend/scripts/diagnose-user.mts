@@ -469,7 +469,8 @@ kv('First payment cleared', orDash(user.first_payment_at));
   );
   if (!everPaid) {
     console.log('                               (a $0.00 invoice opening a trial or a free first');
-    console.log('                               month is not a payment, and an open invoice is a');
+    console.log('                               month is not a payment, nor is a renewal a 100%-off');
+    console.log('                               code covered in full, and an open invoice is a');
     console.log('                               bill, not money)');
   }
 }

@@ -100,6 +100,44 @@ export function isFreeFirstPeriodInvoice(input: {
 }
 
 /**
+ * Whether a paid invoice BILLED NOTHING: its total came to $0 or less, so
+ * nothing was charged to a card and nothing was paid out of account credit
+ * either. A 100%-off promotion code produces one at every renewal inside its
+ * free months, the refer-a-friend first month free lands one on a trial's first
+ * real bill, and a plan change can prorate to one. Stripe still marks such an
+ * invoice paid, but no money moved and nothing was bought, so it is never an
+ * account's first payment and never a purchase to report (see
+ * maybeStampFirstPayment in the Stripe webhook route).
+ *
+ * Told apart from a bill that ACCOUNT CREDIT paid (a banked referral free month,
+ * a gifted month) by the total: Stripe takes discounts off before the total and
+ * applies the customer's credit after it, so a credit-paid invoice keeps a total
+ * above $0 and only its amount_paid is 0. That one does count: the month was
+ * bought, just not with the member's card. A total that is missing reads as
+ * "billed something", which is how every invoice was counted before this rule.
+ */
+export function billedNothing(input: {
+  amountPaid: number | null | undefined;
+  total: number | null | undefined;
+}): boolean {
+  if (input.amountPaid !== 0) return false;
+  return typeof input.total === 'number' && input.total <= 0;
+}
+
+/**
+ * The same question asked of a `stripe_invoice_paid` audit row, which records
+ * the invoice's `amount=` and, from this rule on, its `total=`. A row written
+ * before then has no total and reads as "billed something", as it always has:
+ * history is left as it was recorded rather than guessed at.
+ */
+export function invoiceRowBilledNothing(message: string): boolean {
+  const amount = message.match(/\bamount=(\d+)\b/)?.[1];
+  const total = message.match(/\btotal=(-?\d+)\b/)?.[1];
+  if (amount == null || total == null) return false;
+  return billedNothing({ amountPaid: Number(amount), total: Number(total) });
+}
+
+/**
  * The same fact recovered from the audit trail, for subscriptions that opened
  * before the webhook recorded it: every subscription whose `stripe_invoice_paid`
  * rows include a $0 opening invoice and which never synced `trialing`, with the

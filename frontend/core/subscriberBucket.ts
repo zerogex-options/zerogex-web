@@ -394,6 +394,11 @@ export type LedgerPaymentEvent = {
   //                        the trial and charges at once
   //   subscription_cycle   the trial ran its course and the first period billed
   billingReason?: string | null;
+  // The invoice billed nothing: a discount took its whole amount off (the
+  // renewals inside a 100%-off code's free months). On a subscription that
+  // opened on a free first period it is not a payment at all — see
+  // buildSubscriberLedger.
+  billedNothing?: boolean;
 };
 
 // A subscription created by ORPHAN RECOVERY to honor an invoice that was paid
@@ -688,6 +693,14 @@ export function buildSubscriberLedger(
   // a free period; this is only so a bad pointer cannot make a row read wrong.)
   const onFreeFirstPeriod = (s: SubState): boolean =>
     freeFirstPeriodSubs.has(s.subId) && !s.sawTrial;
+  // A bill that came to nothing on such a subscription is not a payment: the
+  // free period runs on through it (the renewals inside a 100%-off code's free
+  // months) until a bill takes money, exactly as the webhook leaves the chart's
+  // paid pointer alone for it. Anywhere else it still settles the invoice and
+  // stays, as the pointer does.
+  const paidPayments = payments.filter(
+    (ev) => !(ev.billedNothing && freeFirstPeriodSubs.has(ev.subId)),
+  );
 
   // A no-card trial leaving the chart because it ran out with no card on file:
   // Stripe cancels it rather than charging anything. Only when no card was ever
@@ -713,7 +726,7 @@ export function buildSubscriberLedger(
   // subscription turns `active` reads, and the payment usually arrives a moment
   // after that sync.
   const firstPayment = new Map<string, { atMs: number; reason: string | null }>();
-  const timedPayments = payments
+  const timedPayments = paidPayments
     .map((ev) => ({ ev, atMs: Date.parse(ev.at) }))
     .filter(({ ev, atMs }) => ev.subId && Number.isFinite(atMs))
     .sort((a, b) => a.atMs - b.atMs);
@@ -839,7 +852,7 @@ export function buildSubscriberLedger(
     const at = Date.parse(ev.at);
     if (Number.isFinite(at)) steps.push({ at, rank: 0, sync: ev });
   }
-  for (const ev of payments) {
+  for (const ev of paidPayments) {
     if (!ev.subId) continue;
     const at = Date.parse(ev.at);
     if (Number.isFinite(at)) steps.push({ at, rank: 1, payment: ev });
