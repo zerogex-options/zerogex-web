@@ -110,8 +110,8 @@ Those links carry no UTM, so judge them in X's own numbers.
 ### Reddit (new)
 
 Reddit restricts ads for financial products, so expect a manual review and
-perhaps a question about what you sell. Submit by Friday December 4 so the ads
-are approved by Monday. If asked, the accurate description is: *"ZeroGEX is
+perhaps a question about what you sell. Submit by Sunday, December 6 so the ads
+can be approved by Monday, December 7. If asked, the accurate description is: *"ZeroGEX is
 market data and analytics software for options traders: charts and levels
 computed from options market data. It is not a broker or an investment adviser,
 does not hold or manage money, and does not give personalized advice."*
@@ -184,7 +184,7 @@ covered SPY, SPX, QQQ and NDX only.
 
 | When | What |
 |---|---|
-| Fri Dec 4 to Sun Dec 6 | Turn the holiday sale on (`holiday-sale-2026-runbook.md`), then set up Reddit and Google, upload the ads, swap the X ads (about 3 hours). Section 10. |
+| Sat Dec 5 to Sun Dec 6 | Turn the holiday sale on (`holiday-sale-2026-runbook.md`), then set up Reddit and Google, upload the ads, swap the X ads (about 3 hours). Section 10. |
 | Mon Dec 7 to Fri Dec 18 | The test. Leave it alone apart from the mid-test check. Dec 18 is the quarterly options expiration, a day GEX traders watch closely, so keep everything on through it. |
 | Mon Dec 14 | Mid-test check (section 7). |
 | Fri Dec 18, after the close | Pause everything. |
@@ -583,7 +583,7 @@ and NDX" and name the other stock only as part of the paid plan.
 3. **Reddit.** Create the ads account at ads.reddit.com and add a card. Build the
    campaign and ad groups from section 3, paste the sale headlines from section
    8 and the links from section 6, schedule it to start Monday December 7 and
-   end Friday December 18, and submit by Friday December 4.
+   end Friday December 18, and submit by Sunday, December 6.
 4. **Google Ads.** Create the account at ads.google.com and switch to Expert
    Mode rather than the Smart campaign it suggests. Add billing, and complete
    advertiser verification if Google asks. Build the campaign and the three ad
