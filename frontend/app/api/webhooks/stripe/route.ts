@@ -1931,9 +1931,11 @@ function recordFreeFirstPeriod(invoice: Stripe.Invoice, customerId: string, subI
   }
 }
 
-// The same marker for a subscription that turns free at a renewal rather than
+// The same marker for a subscription that turns free after a trial rather than
 // opening free: a trial whose first invoice a discount covered in full. The
-// refer-a-friend first month free lands exactly there on the trial plan.
+// refer-a-friend first month free lands exactly there on the trial plan: on the
+// renewal that ends the trial, or on the plan change's invoice when the member
+// ends the trial early by switching plans in it.
 // Unmarked, that member sat on Converting (a charge in flight) for the whole
 // free month, and a decline of their first real charge counted them as a Full
 // Subscriber. Marked, they count on Free Trial, that decline as Trial Grace, and
@@ -1949,6 +1951,7 @@ function recordFreePeriodBeforeFirstPayment(invoice: Stripe.Invoice, customerId:
       !startsFreePeriodBeforeFirstPayment({
         billingReason: invoice.billing_reason ?? null,
         amountPaid: invoice.amount_paid,
+        subtotal: invoice.subtotal,
         total: invoice.total,
         invoiceSubscriptionId: subId,
         currentSubscriptionId: user.stripe_subscription_id,

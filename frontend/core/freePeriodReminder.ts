@@ -25,7 +25,8 @@
 //     a trial when the member switches plans early in it), and no invoice on it
 //     has taken money since. The webhook marks a trial in that column too once
 //     it ends into a free period, for the admin headcount; that period is the
-//     trial's first $0 renewal, so it is counted once, as a renewal
+//     trial's first $0 bill after it (its first renewal, or the plan change
+//     that ended it early), so it is counted once, among the renewals
 //     (freePeriodsOnSubscription below). What has taken money, and which bills
 //     were free, is read from the payment records (readSubscriptionCharges in
 //     core/subscriptionPayments.ts), not from users.last_paid_subscription_id,
@@ -147,7 +148,8 @@ export function openedOnFreePeriod(
 // opened with, if that was free, and every $0 renewal since. A trial is not
 // counted: it is the trial reminder's to announce. Nor is the marker on a
 // subscription that trialed: the free period it marks is the trial's first $0
-// renewal, counted among the renewals already.
+// bill after it (a renewal, or the plan change that ended it early), counted
+// among the renewals already.
 export function freePeriodsOnSubscription(input: SubscriptionFreeTime): number {
   if (!input.stripeSubscriptionId) return 0;
   return (openedOnFreePeriod(input) ? 1 : 0) + Math.max(0, input.freeRenewalsOnSubscription);

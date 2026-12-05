@@ -582,9 +582,9 @@ test('a trial a plan switch ended early on a free month: listed, reminded once, 
   // Pro monthly in the app two days in. The switch ends the trial there and
   // then (app/api/billing/change-plan/route.ts: trial_end 'now', stamped
   // money_back=1) and keeps the referral month (core/switchDiscounts.ts), so
-  // the plan-change bill is $0. No column marks the free month and no renewal
-  // has been free: only that bill says so. The first real charge, $59, is due
-  // in 48 hours.
+  // the plan-change bill is $0. No column marks the free month (as for a switch
+  // made before the webhook marked these) and no renewal has been free: only
+  // that bill says so. The first real charge, $59, is due in 48 hours.
   const f = fixture(t, 'trial-switch-free-month');
   const id = member(f, 'switched@example.com', {
     tier: 'pro',
@@ -637,6 +637,43 @@ test('a trial a plan switch ended early on a free month: listed, reminded once, 
   assert.equal(second.status, 0, second.stderr + second.stdout);
   assert.match(second.stdout, /\(1 not sent: already reminded for this subscription\)/);
   assert.deepEqual(sentTo(f), ['switched@example.com'], 'nobody emailed twice');
+});
+
+test('a trial a plan switch ended early on a free month, marked by the webhook, reads exactly as an unmarked one', { skip: sqlite3Missing }, (t) => {
+  // The webhook now marks that $0 plan-change bill in
+  // free_first_period_subscription_id, for the admin headcount. To this job the
+  // sync stream says the subscription trialed, so the marked month is the bill
+  // already counted, and the email still names one free month.
+  const f = fixture(t, 'trial-switch-free-month-marked');
+  const id = member(f, 'switched@example.com', {
+    tier: 'pro',
+    subscription_status: 'active',
+    stripe_customer_id: 'cus_free',
+    stripe_subscription_id: 'sub_free',
+    stripe_price_id: 'price_pro_monthly',
+    current_period_end: at(48 * HOUR),
+    created_at: at(-30 * DAY),
+    free_first_period_subscription_id: 'sub_free',
+  });
+  const sync = (status: string, tier: string) => `Subscription sub_free status=${status} tier=${tier} cancelAtPeriodEnd=false`;
+  audit(f, id, 'stripe_invoice_paid', at(-30 * DAY), `${invoicePaid('in_sw0', 'sub_free', 0, 'subscription_create')} total=0`);
+  audit(f, id, 'stripe_subscription_sync', at(-30 * DAY), sync('trialing', 'basic'));
+  audit(f, id, 'stripe_subscription_sync', at(-28 * DAY), sync('active', 'pro'));
+  audit(f, id, 'stripe_invoice_paid', at(-28 * DAY), `${invoicePaid('in_sw1', 'sub_free', 0, 'subscription_update')} total=0`);
+
+  const dry = run(f, 'send-trial-reminders.mts', ['--dry-run'], { env: PRICES });
+  assert.equal(dry.status, 0, dry.stderr + dry.stdout);
+  assert.match(dry.stdout, /^ {2}- switched@example\.com: free period ends \S+ {2}\[monthly, free after the trial\]$/m);
+
+  const sent = run(f, 'send-trial-reminders.mts', ['--yes'], stripeAnswers());
+  assert.equal(sent.status, 0, sent.stderr + sent.stdout);
+  assert.deepEqual(sentTo(f), ['switched@example.com']);
+  assert.equal(emailTo(f, 'switched@example.com').subject, 'Your free month of ZeroGEX ends in 2 days');
+  const auditRow = f.db
+    .prepare("SELECT message FROM audit_events WHERE type = 'free_period_reminder_email_sent' AND user_id = ?")
+    .get(id) as { message: string };
+  assert.match(auditRow.message, /; free after the trial; money-back guarantee stated$/);
+  assert.doesNotMatch(auditRow.message, /several periods/, 'one free month, not several');
 });
 
 test('a trial the webhook marked once it ended into its free month reads exactly as an unmarked one', { skip: sqlite3Missing }, (t) => {

@@ -162,8 +162,8 @@ const due = candidates
 // free renewal came before the webhook marked one is on no column. Whether the
 // subscription began with a trial comes from the sync stream's `trialing` rows
 // (subscriptionsSeenTrialing in core/subscriptionPayments.ts): on a trial the
-// marker names the first $0 renewal, already counted, not a period it opened
-// with.
+// marker names its first $0 bill after the trial (a renewal, or the plan change
+// that ended it early), already counted, not a period it opened with.
 const firstPayments = new Map<string, { severalPeriods: boolean }>();
 const invoicePaidRows = db.prepare(`SELECT message FROM audit_events WHERE type = 'stripe_invoice_paid' AND user_id = ?`);
 const trialingSyncRows = db.prepare(

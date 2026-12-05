@@ -274,6 +274,40 @@ test('a referred trial whose first month is free counts on Free Trial until the 
   assert.equal(chartLine(charged, member), 'fullSubscriber');
 });
 
+test('a trial a plan switch ended early on a free month counts on Free Trial until the first real charge', () => {
+  // A Basic monthly trialer with the referral month pending switches to Pro
+  // monthly two days in. The switch ends the trial at once and keeps the month,
+  // so its bill for Pro's first month comes to $0, and the first real charge,
+  // $59, comes a month later.
+  const invoices: PaidInvoice[] = [
+    { billingReason: 'subscription_create', amountPaid: 0, subtotal: 0, total: 0 },
+    { billingReason: 'subscription_update', amountPaid: 0, subtotal: 5900, total: 0 },
+    { billingReason: 'subscription_cycle', amountPaid: 5900, subtotal: 5900, total: 5900 },
+  ];
+  const member = { subId: 'sub_switched', tier: 'pro' };
+
+  const freeMonth = replayPaidInvoices(member.subId, invoices.slice(0, 2));
+  assert.equal(freeMonth.freeFirstPeriodSubscriptionId, member.subId);
+  assert.equal(freeMonth.firstPaymentOn, null);
+  assert.equal(chartLine(freeMonth, member), 'freeTrial', 'not Converting: no charge is in flight');
+  // Their first real charge declined: Trial Grace, not Full Subscriber.
+  assert.equal(chartLine(freeMonth, member, { declined: true }), 'trialGrace');
+
+  const charged = replayPaidInvoices(member.subId, invoices);
+  assert.equal(charged.firstPaymentOn, 2, 'the $59 is the first payment');
+  assert.equal(chartLine(charged, member), 'fullSubscriber');
+
+  // The same switch with nothing pending charges $59 at once: a paying member
+  // from that moment, and never marked.
+  const paidAtSwitch = replayPaidInvoices(member.subId, [
+    invoices[0],
+    { billingReason: 'subscription_update', amountPaid: 5900, subtotal: 5900, total: 5900 },
+  ]);
+  assert.equal(paidAtSwitch.freeFirstPeriodSubscriptionId, null);
+  assert.equal(paidAtSwitch.firstPaymentOn, 1);
+  assert.equal(chartLine(paidAtSwitch, member), 'fullSubscriber');
+});
+
 test('a conversion paid with banked referral credit counts exactly as before', () => {
   // Basic monthly at $19: a trial, then a first invoice that the member's
   // banked referral free month paid from their customer balance.
@@ -345,6 +379,7 @@ test('the webhook marks a free period only through the rule, with the member as 
   const body = src.slice(start, src.indexOf('\n}\n', start));
   assert.match(body, /currentSubscriptionId: user\.stripe_subscription_id,/);
   assert.match(body, /lastPaidSubscriptionId: user\.last_paid_subscription_id,/);
+  assert.match(body, /subtotal: invoice\.subtotal,/);
   assert.match(body, /total: invoice\.total,/);
   const rule = body.indexOf('startsFreePeriodBeforeFirstPayment(');
   const write = body.indexOf('SET free_first_period_subscription_id = ?');
@@ -630,6 +665,56 @@ test('a referred trial stays on Free Trial through its free month and converts a
   );
 });
 
+test('a trial a plan switch ended early on a free month stays on Free Trial until the first real charge', () => {
+  // The member switches plans in the app two days in, with the referral month
+  // pending. The switch ends the trial at once and keeps the month, so its bill
+  // (billing_reason subscription_update) is $0, and the app records the switch
+  // ("Trial ended for paid switch …"). The webhook marks the free month at that
+  // bill, so the ledger is fed it as freeFirstPeriods. Nothing was paid at the
+  // switch, so the row that books the $59 a month later must not say it was.
+  const sub = 'sub_1UDNQu4AOiqteMYYHThhMgaZ';
+  const rows = buildSubscriberLedger(
+    [
+      sync('2026-09-08T11:43:25.291Z', 'trialing'),
+      sync('2026-09-10T09:00:02.000Z', 'active'),
+      sync('2026-10-10T09:00:02.000Z', 'active'),
+    ],
+    [],
+    toPayments([
+      {
+        type: 'stripe_invoice_paid',
+        at: '2026-09-08T11:43:24.000Z',
+        message: invoicePaid({ id: 'in_open', sub, amount: 0, reason: 'subscription_create', total: 0 }),
+      },
+      {
+        type: 'stripe_invoice_paid',
+        at: '2026-09-10T09:00:03.000Z',
+        message: invoicePaid({ id: 'in_switch', sub, amount: 0, reason: 'subscription_update', total: 0 }),
+      },
+      {
+        type: 'stripe_invoice_paid',
+        at: '2026-10-10T10:00:04.000Z',
+        message: invoicePaid({ id: 'in_real', sub, amount: 5900, total: 5900 }),
+      },
+    ]),
+    [],
+    Date.parse('2026-10-11T00:00:00.000Z'),
+    { freeFirstPeriods: [sub], trialSwitches: [{ subId: sub, at: '2026-09-10T09:00:04.000Z' }] },
+  );
+
+  assert.deepEqual(rows.map((r) => r.kind), ['converted', 'trialStarted']);
+  const converted = rows[0];
+  assert.equal(converted.at, '2026-10-10T10:00:04.000Z', 'booked when the money moved, not at the $0 switch');
+  assert.equal(converted.detail, 'The first payment cleared — now a paying subscriber');
+  assert.equal(converted.freeTrialDelta, -1);
+  assert.equal(converted.fullSubscriberDelta, 1);
+  assert.equal(
+    rows.reduce((m, r) => m + r.convertingDelta, 0),
+    0,
+    'never on Converting: the free month is not a charge in flight',
+  );
+});
+
 // ── Which paid invoice moves the pointer ───────────────────────────────────
 // users.last_paid_subscription_id is what separates Full Subscriber from
 // Converting. It is never cleared, so every question about it is "does this
@@ -743,6 +828,7 @@ const startsFree = (over: Partial<Parameters<typeof startsFreePeriodBeforeFirstP
   startsFreePeriodBeforeFirstPayment({
     billingReason: 'subscription_cycle',
     amountPaid: 0,
+    subtotal: 1900,
     total: 0,
     invoiceSubscriptionId: 'sub_1',
     currentSubscriptionId: 'sub_1',
@@ -765,9 +851,26 @@ test('nothing starts a free period once something has been bought on the subscri
   assert.equal(startsFree({ amountPaid: 1900, total: 1900 }), false);
 });
 
-test('only a renewal on the subscription the member is on starts a free period', () => {
-  // A plan change's invoice opens no period of its own.
-  assert.equal(startsFree({ billingReason: 'subscription_update' }), false);
+test("a plan change that ends a trial into a free month starts a free period", () => {
+  // A trialer switches plans early with the referral month pending: the switch
+  // ends the trial at once and keeps the month, so the bill for the new plan's
+  // first month comes to $0.
+  assert.equal(startsFree({ billingReason: 'subscription_update', subtotal: 5900 }), true);
+  // A switch that keeps the trial bills no period: its subtotal is zero.
+  assert.equal(startsFree({ billingReason: 'subscription_update', subtotal: 0 }), false);
+  // A subtotal that is missing reads as no.
+  assert.equal(startsFree({ billingReason: 'subscription_update', subtotal: null }), false);
+  assert.equal(startsFree({ billingReason: 'subscription_update', subtotal: undefined }), false);
+  // The same guards as a renewal: bought on already, or owed something.
+  assert.equal(startsFree({ billingReason: 'subscription_update', subtotal: 5900, lastPaidSubscriptionId: 'sub_1' }), false);
+  assert.equal(startsFree({ billingReason: 'subscription_update', subtotal: 5900, total: 5900 }), false);
+});
+
+test('only a bill for a period on the subscription the member is on starts a free period', () => {
+  // The opening invoice is isFreeFirstPeriodInvoice's, and nothing else bills a period.
+  for (const billingReason of ['subscription_create', 'manual', 'subscription_threshold', 'subscription', null]) {
+    assert.equal(startsFree({ billingReason }), false, String(billingReason));
+  }
   // A late invoice on a subscription they have left must not move the marker
   // off the one they are on.
   assert.equal(startsFree({ invoiceSubscriptionId: 'sub_old', currentSubscriptionId: 'sub_new' }), false);

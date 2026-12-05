@@ -195,10 +195,11 @@ export function isFreeFirstPeriodInvoice(input: {
 
 /**
  * Whether a paid invoice starts a FREE PERIOD on a subscription nothing has been
- * bought on yet: a renewal a discount covered in full (isNothingOwedInvoice), on
- * the subscription the member is on, whose paid pointer does not name it. The
- * webhook then points users.free_first_period_subscription_id at it, the same
- * marker isFreeFirstPeriodInvoice sets for a subscription that opens free.
+ * bought on yet: a bill for a whole billing period that a discount covered in
+ * full (isNothingOwedInvoice), on the subscription the member is on, whose paid
+ * pointer does not name it. The webhook then points
+ * users.free_first_period_subscription_id at it, the same marker
+ * isFreeFirstPeriodInvoice sets for a subscription that opens free.
  *
  * This is how a trial ends into a free period: the refer-a-friend first month
  * free lands on the invoice that ends the trial on the trial plan, and so does
@@ -212,21 +213,35 @@ export function isFreeFirstPeriodInvoice(input: {
  * renewal of a subscription that opened free names the same subscription again,
  * which changes nothing.
  *
+ * The invoice that ends the trial is a renewal when the trial runs its course.
+ * When the member switches to a paid plan early in the trial, the switch ends
+ * the trial at once and keeps the discounts waiting for that first bill
+ * (app/api/billing/change-plan/route.ts, core/switchDiscounts.ts), so the same
+ * free month lands on the plan change's invoice instead. That one counts only
+ * if it billed the new plan's price (a subtotal above zero), the same test
+ * isFreeFirstPeriodInvoice uses to tell a trial's opening invoice from a free
+ * first period: a switch that keeps the trial bills no period, so any invoice
+ * it raises has a zero subtotal. A subtotal that is missing reads as no.
+ *
  * Never for a member who has bought something on the subscription (a code
  * covering a paying member's renewal leaves them a paying member), for an
  * invoice on a subscription they have left (which would take the marker off
- * the one they are on), or for anything but a renewal (a plan change's invoice
- * opens no period of its own).
+ * the one they are on), or for any other invoice (the one that opens the
+ * subscription is isFreeFirstPeriodInvoice's).
  */
 export function startsFreePeriodBeforeFirstPayment(input: {
   billingReason: string | null;
   amountPaid: number | null | undefined;
+  subtotal: number | null | undefined;
   total: number | null | undefined;
   invoiceSubscriptionId: string;
   currentSubscriptionId: string | null;
   lastPaidSubscriptionId: string | null;
 }): boolean {
-  if (input.billingReason !== 'subscription_cycle') return false;
+  const billsPeriod =
+    input.billingReason === 'subscription_cycle' ||
+    (input.billingReason === 'subscription_update' && typeof input.subtotal === 'number' && input.subtotal > 0);
+  if (!billsPeriod) return false;
   if (!isNothingOwedInvoice({ amountPaid: input.amountPaid, total: input.total })) return false;
   if (input.currentSubscriptionId !== input.invoiceSubscriptionId) return false;
   return input.lastPaidSubscriptionId !== input.invoiceSubscriptionId;
