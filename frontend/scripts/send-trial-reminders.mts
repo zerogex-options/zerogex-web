@@ -97,14 +97,9 @@ import {
   awaitingFirstCharge,
   freePeriodReminderSkip,
   severalFreePeriods,
-  subscriptionOpenedFree,
   type FreePeriodReminderSkip,
 } from '../core/freePeriodReminder.ts';
-import {
-  readSubscriptionCharges,
-  subscriptionTrialed,
-  type SubscriptionCharges,
-} from '../core/subscriptionPayments.ts';
+import { readSubscriptionCharges, type SubscriptionCharges } from '../core/subscriptionPayments.ts';
 import type { BillingCadence } from '../core/billingPlans.ts';
 import { formatCardBrand } from '../core/stripeCard.ts';
 import { previewNextInvoice } from '../core/stripeInvoicePreview.ts';
@@ -712,15 +707,11 @@ type FreePeriodRow = {
 // the whole group. The app's migrations create stripe_invoice_history; on a
 // database without it the audit rows decide alone. A failed read throws, and
 // the group is not sent this run: without it a member who has been paying for
-// months would look like one whose first charge is coming. Read beside them:
-// whether the subscription began with a trial, from the webhook's
-// stripe_subscription_sync rows (subscriptionTrialed), so a free-period marker
-// on a trialed subscription is read as the free renewal it stands for.
-type SubscriptionRecords = SubscriptionCharges & { trialed: boolean };
-const NOTHING_CHARGED: SubscriptionRecords = { charged: false, freeRenewals: 0, trialed: false };
+// months would look like one whose first charge is coming.
+const NOTHING_CHARGED: SubscriptionCharges = { charged: false, freeRenewals: 0 };
 
-function readChargesFor(rows: FreePeriodRow[]): Map<string, SubscriptionRecords> {
-  const charges = new Map<string, SubscriptionRecords>();
+function readChargesFor(rows: FreePeriodRow[]): Map<string, SubscriptionCharges> {
+  const charges = new Map<string, SubscriptionCharges>();
   const ids = [...new Set(rows.map((row) => row.id))];
   if (ids.length === 0) return charges;
   const idList = ids.map((id) => `'${escapeSqlLiteral(id)}'`).join(', ');
@@ -739,25 +730,17 @@ function readChargesFor(rows: FreePeriodRow[]): Map<string, SubscriptionRecords>
           WHERE user_id IN (${idList}) AND status = 'paid' AND amount_paid > 0;`,
       )
     : [];
-  const trialSyncRows = querySqlite<{ user_id: string; message: string }>(
-    dbPath,
-    `SELECT user_id, message FROM audit_events
-      WHERE type = 'stripe_subscription_sync' AND user_id IN (${idList}) AND message LIKE '%status=trialing%';`,
-  );
   for (const row of rows) {
     if (!row.stripe_subscription_id) continue;
-    charges.set(row.id, {
-      ...readSubscriptionCharges(row.stripe_subscription_id, {
+    charges.set(
+      row.id,
+      readSubscriptionCharges(row.stripe_subscription_id, {
         invoicePaidMessages: auditRows.filter((a) => a.user_id === row.id).map((a) => a.message),
         importedInvoices: imported
           .filter((i) => i.user_id === row.id)
           .map((i) => ({ subscriptionId: i.subscription_id, status: i.status, amountPaid: Number(i.amount_paid) })),
       }),
-      trialed: subscriptionTrialed(
-        row.stripe_subscription_id,
-        trialSyncRows.filter((r) => r.user_id === row.id).map((r) => r.message),
-      ),
-    });
+    );
   }
   return charges;
 }
@@ -785,27 +768,25 @@ try {
   priceLookupError = err instanceof Error ? err.message : String(err);
 }
 
-// Whether the member's subscription opened free (subscriptionOpenedFree in
-// core/freePeriodReminder.ts). Any other in this group had its free time after
-// a trial: the first bill after it was $0.
-function openedFree(row: FreePeriodRow, charges: SubscriptionRecords): boolean {
-  return subscriptionOpenedFree(freeTimeOf(row, charges));
+// Whether the member's subscription opened free. Any other in this group had
+// its free time after a trial: the first bill after it was $0.
+function openedFree(row: FreePeriodRow): boolean {
+  return row.free_first_period_subscription_id === row.stripe_subscription_id;
 }
 
 // The subscription's free time, as core/freePeriodReminder.ts reads it.
-function freeTimeOf(row: FreePeriodRow, charges: SubscriptionRecords) {
+function freeTimeOf(row: FreePeriodRow, charges: SubscriptionCharges) {
   return {
     stripeSubscriptionId: row.stripe_subscription_id,
     freeFirstPeriodSubscriptionId: row.free_first_period_subscription_id,
     chargedOnSubscription: charges.charged,
     freeRenewalsOnSubscription: charges.freeRenewals,
-    trialedOnSubscription: charges.trialed,
   };
 }
 
 function freePeriodSkipFor(
   row: FreePeriodRow,
-  charges: SubscriptionRecords,
+  charges: SubscriptionCharges,
   window: { startIso: string; endIso: string },
 ): FreePeriodReminderSkip | null {
   return freePeriodReminderSkip({
@@ -849,7 +830,7 @@ const windowClosesHours = (Date.parse(lowIso) - nowMs) / 3600_000;
 // the send loop reaches (this window and the latch), and when the charge is
 // still further off than the window, when it comes into it. Whether Stripe has
 // anything to charge is the render's "Next invoice" line.
-function freePeriodTimerVerdict(row: FreePeriodRow, charges: SubscriptionRecords): string {
+function freePeriodTimerVerdict(row: FreePeriodRow, charges: SubscriptionCharges): string {
   const skip = freePeriodSkipFor(row, charges, { startIso: lowIso, endIso: highIso });
   if (skip === null) {
     return `yes, if it ran now (the charge is ${windowClosesHours} to ${windowOpensHours} hours away)`;
@@ -868,7 +849,7 @@ function freePeriodTimerVerdict(row: FreePeriodRow, charges: SubscriptionRecords
 // they would get, built and written exactly as the send loop would. The email
 // ignores the window and the latch, like the trial render, so it can be
 // previewed any time; the "Timer sends" line does not (freePeriodTimerVerdict).
-async function renderFreePeriodReminder(row: FreePeriodRow, charges: SubscriptionRecords): Promise<never> {
+async function renderFreePeriodReminder(row: FreePeriodRow, charges: SubscriptionCharges): Promise<never> {
   const stripeForRender: Stripe | null = STRIPE_SECRET_KEY ? new Stripe(STRIPE_SECRET_KEY) : null;
   if (!stripeForRender) {
     console.warn('Warning: STRIPE_SECRET_KEY not set — rendering WITHOUT the charge/card line.');
@@ -900,7 +881,7 @@ async function renderFreePeriodReminder(row: FreePeriodRow, charges: Subscriptio
   console.log(`Rendered free-period reminder for ${row.email} — NOT sent, no DB writes.`);
   console.log(`Free period ends: ${row.current_period_end} (the first real charge)`);
   console.log(`Plan:          ${cadence ?? 'price not recognized'} (${row.stripe_price_id ?? 'no price id'})`);
-  const afterTrial = openedFree(row, charges) ? '' : ' after the trial';
+  const afterTrial = openedFree(row) ? '' : ' after the trial';
   console.log(
     `Free so far:   ${
       severalFreePeriods(freeTimeOf(row, charges))
@@ -1162,7 +1143,7 @@ const eligible = querySqlite<UserRow>(
 // The free-period group, in the same window. Read after the trial group and
 // inside a try: whatever goes wrong here, the trial reminders still go out.
 let freePeriodRows: FreePeriodRow[] = [];
-let freePeriodCharges = new Map<string, SubscriptionRecords>();
+let freePeriodCharges = new Map<string, SubscriptionCharges>();
 // Why this group was not checked this run, if it was not.
 let freePeriodNotChecked: string | null = null;
 // Whether that needs someone to look: the run then exits non-zero (after the
@@ -1202,10 +1183,10 @@ if (priceLookupError) {
       // (the listing says why one that was is not sent), and any other still
       // awaiting its first charge after a $0 renewal: a trial's free month.
       // Everyone else ending in the window is an ordinary paying member.
-      freePeriodRows = freePeriodRows.filter((row) => {
-        const charges = freePeriodCharges.get(row.id) ?? NOTHING_CHARGED;
-        return openedFree(row, charges) || awaitingFirstCharge(freeTimeOf(row, charges));
-      });
+      freePeriodRows = freePeriodRows.filter(
+        (row) =>
+          openedFree(row) || awaitingFirstCharge(freeTimeOf(row, freePeriodCharges.get(row.id) ?? NOTHING_CHARGED)),
+      );
     } catch (err) {
       freePeriodRows = [];
       freePeriodNotChecked = `the payment records could not be read (${err instanceof Error ? err.message : 'unknown error'})`;
@@ -1274,7 +1255,7 @@ if (freePeriodNotChecked) {
   for (const row of freeDue.slice(0, 10)) {
     const tags = [
       cadenceOfPrice(row.stripe_price_id) ?? 'plan not recognized',
-      openedFree(row, chargesOf(row)) ? null : 'free after the trial',
+      openedFree(row) ? null : 'free after the trial',
       severalFreePeriods(freeTimeOf(row, chargesOf(row))) ? 'several periods free' : null,
     ];
     console.log(`  - ${row.email}: free period ends ${row.current_period_end}  [${tags.filter(Boolean).join(', ')}]`);
@@ -1453,7 +1434,7 @@ for (const row of freeDue) {
       `subscription=${subscriptionId}`,
       `current_period_end=${row.current_period_end}`,
       next?.billing ? `charge=${next.billing.chargeLabel}` : 'charge not read',
-      openedFree(row, chargesOf(row)) ? null : 'free after the trial',
+      openedFree(row) ? null : 'free after the trial',
       severalPeriods ? 'several periods free' : null,
       next?.moneyBack ? 'money-back guarantee stated' : null,
     ]

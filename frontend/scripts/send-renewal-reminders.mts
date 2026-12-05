@@ -104,7 +104,7 @@ const { priceIdToSku } = await import('../core/stripe.ts');
 const { isRenewalReminderDue } = await import('../core/renewalReminder.ts');
 const { previewNextInvoice } = await import('../core/stripeInvoicePreview.ts');
 const { awaitingFirstCharge, severalFreePeriods } = await import('../core/freePeriodReminder.ts');
-const { readSubscriptionCharges, subscriptionTrialed } = await import('../core/subscriptionPayments.ts');
+const { readSubscriptionCharges } = await import('../core/subscriptionPayments.ts');
 
 type Candidate = {
   id: string;
@@ -157,16 +157,9 @@ const due = candidates
 // core/subscriptionPayments.ts has the why): the webhook's stripe_invoice_paid
 // audit rows and the daily import into stripe_invoice_history. Read for every
 // due member, not only those whose subscription opened free: a trial whose
-// first renewal was free is marked on no column. Whether the subscription
-// began with a trial comes from the webhook's stripe_subscription_sync rows, so
-// a free-period marker on a trialed one counts once (subscriptionOpenedFree in
-// core/freePeriodReminder.ts).
+// first renewal was free is marked on no column.
 const firstPayments = new Map<string, { severalPeriods: boolean }>();
 const invoicePaidRows = db.prepare(`SELECT message FROM audit_events WHERE type = 'stripe_invoice_paid' AND user_id = ?`);
-const trialSyncRows = db.prepare(
-  `SELECT message FROM audit_events
-    WHERE type = 'stripe_subscription_sync' AND user_id = ? AND message LIKE '%status=trialing%'`,
-);
 const importedRows = db.prepare(
   `SELECT subscription_id, status, amount_paid FROM stripe_invoice_history
     WHERE user_id = ? AND status = 'paid' AND amount_paid > 0`,
@@ -183,10 +176,6 @@ for (const { user } of due) {
     freeFirstPeriodSubscriptionId: user.free_first_period_subscription_id,
     chargedOnSubscription: charges.charged,
     freeRenewalsOnSubscription: charges.freeRenewals,
-    trialedOnSubscription: subscriptionTrialed(
-      user.stripe_subscription_id,
-      (trialSyncRows.all(user.id) as Array<{ message: string }>).map((row) => row.message),
-    ),
   };
   if (awaitingFirstCharge(freeTime)) firstPayments.set(user.id, { severalPeriods: severalFreePeriods(freeTime) });
 }

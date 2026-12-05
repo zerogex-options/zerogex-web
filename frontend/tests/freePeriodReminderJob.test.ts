@@ -657,25 +657,3 @@ test('a trial whose first bill after it is $0 is told that month is free, with n
   // Still trialing: the free-period reminder's turn comes before the real charge.
   assert.equal(auditCount(f, 'free_period_reminder_email_sent', id), 0);
 });
-
-test('a trial whose free month the webhook marked as a free period: still "your free month", after the trial', { skip: sqlite3Missing }, (t) => {
-  const f = fixture(t, 'trial-free-month-marked');
-  // A webhook that marks the month a trial ends into with the column a
-  // subscription that opened free carries. That month is also the $0 renewal
-  // the payment records count, so it must not count twice.
-  const id = trialFreeMonthMember(f, 'marked@example.com', { columns: { free_first_period_subscription_id: 'sub_free' } });
-  audit(f, id, 'stripe_subscription_sync', at(-37 * DAY), 'Subscription sub_free status=trialing tier=basic cancelAtPeriodEnd=false');
-  audit(f, id, 'stripe_subscription_sync', at(-30 * DAY), 'Subscription sub_free status=active tier=basic cancelAtPeriodEnd=false');
-
-  const dry = run(f, 'send-trial-reminders.mts', ['--dry-run'], { env: PRICES });
-  assert.equal(dry.status, 0, dry.stderr + dry.stdout);
-  assert.match(dry.stdout, /^ {2}- marked@example\.com: free period ends \S+ {2}\[monthly, free after the trial\]$/m);
-
-  const sent = run(f, 'send-trial-reminders.mts', ['--yes'], stripeAnswers({ amountDue: 3900, moneyBack: false }));
-  assert.equal(sent.status, 0, sent.stderr + sent.stdout);
-  assert.equal(emailTo(f, 'marked@example.com').subject, 'Your free month of ZeroGEX ends in 2 days');
-  const auditRow = f.db
-    .prepare("SELECT message FROM audit_events WHERE type = 'free_period_reminder_email_sent' AND user_id = ?")
-    .get(id) as { message: string };
-  assert.match(auditRow.message, /; charge=\$39\.00\/month; free after the trial$/);
-});
