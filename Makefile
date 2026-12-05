@@ -68,7 +68,7 @@ help:
 	@echo "  make trial-engagement - Review trials by whether the member has used the product since signup (read-only, DORMANT_ONLY=1 to filter)"
 	@echo "  make renewal-engagement - Review ACTIVE subscribers by whether they have used the product before their renewal (read-only, DORMANT_ONLY=1 to filter)"
 	@echo "  make trial-reminders - Send ~48h-before-trial-end reminder emails, and the same notice before the first real charge after a free first month (DRY_RUN=1 to preview, YES=1 to send, PREVIEW_TO=<email> for a sample, add FREE_PERIOD=1 for the free-month one, RENDER=<email> to dry-run one member's real copy to files without sending)"
-	@echo "  make renewal-reminders - Email members whose QUARTERLY plan renews within 7 days or ANNUAL plan within 30 days (auto-renewal notice; once per renewal via users.renewal_reminder_sent_for). Daily systemd timer (step 099). DRY_RUN=1 lists who is due (the default), YES=1 sends, PREVIEW_TO=<email> sends one sample"
+	@echo "  make renewal-reminders - Email members whose QUARTERLY plan renews within 7 days or ANNUAL plan within 30 days (auto-renewal notice; once per renewal via users.renewal_reminder_sent_for). Daily systemd timer (step 099). DRY_RUN=1 lists who is due (the default), YES=1 sends, PREVIEW_TO=<email> sends one sample (add FREE_PERIOD=1 for the wording a free first quarter or year gets)"
 	@echo "  make plan-offers - Email monthly members a few days before their FIRST renewal with the longer plans on their tier (annual, quarterly) and what each costs per month; honors the marketing opt-out; once per subscription via users.plan_offer_email_sent_for. Daily systemd timer (step 099). DRY_RUN=1 lists who is due (the default), YES=1 sends, PREVIEW_TO=<email> sends one sample"
 	@echo "  make pro-interest-email - Email Basic members who tried to open a Pro page in the last DAYS days (default 14): what Pro adds and what switching means for each of them today. Sent by hand, once per member (users.pro_interest_email_sent_at); honors the marketing opt-out; skips past-due, canceling and paused members. Dry run by default (who gets which version, who is left out and why), YES=1 sends, PREVIEW_TO=<email> sends one sample of each version, EXCLUDE=a@x.com,b@y.com leaves people out"
 	@echo "  make money-back-refund EMAIL=<email> - Honor a 7-day money-back guarantee request that came in by email, or finish one the Account page could not: the SAME path as the self-serve button (full refund, immediate cancel, access + API keys removed, confirmation email, counts as their one refund). Dry run by default; YES=1 applies; REASON=<stripe feedback> COMMENT=\"...\" optional; FORCE=1 honors it outside the window / past the one-refund limit (goodwill)"
@@ -769,8 +769,10 @@ trial-reminders:
 # Advance notice before a quarterly/annual plan renews (core/renewalReminder.ts:
 # 7 days for quarterly, 30 for annual). Idempotent per billing period. Driven
 # daily by the zerogex-web-renewal-reminders timer (deploy/steps/099.renewal-reminders).
+# A plan whose first quarter or year was free gets it worded as its first
+# payment, not a renewal; PREVIEW_TO=<email> FREE_PERIOD=1 sends a sample of that.
 renewal-reminders:
-	@cd frontend && bash -lc 'source $$HOME/.nvm/nvm.sh && nvm use 22 >/dev/null && node --experimental-strip-types --no-warnings scripts/send-renewal-reminders.mts $(if $(YES),--yes,$(if $(PREVIEW_TO),--preview-to $(PREVIEW_TO),--dry-run))'
+	@cd frontend && bash -lc 'source $$HOME/.nvm/nvm.sh && nvm use 22 >/dev/null && node --experimental-strip-types --no-warnings scripts/send-renewal-reminders.mts $(if $(YES),--yes,$(if $(PREVIEW_TO),--preview-to $(PREVIEW_TO),--dry-run)) $(if $(FREE_PERIOD),--free-period,)'
 
 # First-month plan offer (core/planOffer.ts): a few days before a monthly
 # member's first renewal, the longer plans on their tier and what each costs per

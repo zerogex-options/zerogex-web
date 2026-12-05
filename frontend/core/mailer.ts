@@ -1194,6 +1194,20 @@ const FREE_PERIOD_NOUN: Record<BillingCadence, string> = {
   annual: 'year',
 };
 
+// The 7-day money-back guarantee as it stands at the first real charge after a
+// free first period. The guarantee runs from the first payment, and only a
+// payment above $0 counts as one (core/moneyBackGuarantee.ts), so this charge
+// starts its 7 days, which no earlier email could date. Said only for a
+// subscription sold under the guarantee. Shared by the 48h free-period reminder
+// and the renewal reminder's free-period wording, so both state the same terms,
+// the ones the welcome email states.
+function firstPaymentMoneyBack(accountUrl: string): { text: string; html: string } {
+  return {
+    text: `And if you're charged and change your mind, your first payment is covered by our 7-day money-back guarantee: request a full refund from your account page (${accountUrl}) within 7 days of the charge. Your access ends when the refund is issued, and the guarantee is limited to one refund per customer.`,
+    html: `And if you're charged and change your mind, your first payment is covered by our <strong>7-day money-back guarantee</strong>: request a full refund from your <a href="${escapeHtml(accountUrl)}" style="color: #f5b400; font-weight: 600;">account page</a> within 7 days of the charge. Your access ends when the refund is issued, and the guarantee is limited to one refund per customer.`,
+  };
+}
+
 // The ~48h notice before the first real charge after a free first period. The
 // trial reminder's kind of email, minus everything that is about a trial: the
 // period ends, the first payment is charged automatically, this is how much and
@@ -1238,16 +1252,12 @@ export function buildFreePeriodReminderEmail(opts: FreePeriodReminderEmailOption
   const cancelText = `If it isn't the right fit, you can cancel anytime before ${when} with the Cancel subscription link on your account page (${accountUrl}) and you won't be charged.`;
   const cancelHtml = `If it isn't the right fit, you can cancel anytime before ${escapeHtml(when)} with the <strong>Cancel subscription</strong> link on your <a href="${safeAccountUrl}" style="${linkStyle}">account page</a> and you won't be charged.`;
 
-  // After a free period the guarantee's 7 days start at this charge, which no
-  // earlier email could date (the welcome quotes no deadline for a $0 start).
-  // It follows the cancel line: canceling before the date costs nothing, and
-  // this is the safety net after it. The same terms the welcome email states.
-  const moneyBackText = opts.moneyBack
-    ? `And if you're charged and change your mind, your first payment is covered by our 7-day money-back guarantee: request a full refund from your account page (${accountUrl}) within 7 days of the charge. Your access ends when the refund is issued, and the guarantee is limited to one refund per customer.`
-    : null;
-  const moneyBackHtml = opts.moneyBack
-    ? `And if you're charged and change your mind, your first payment is covered by our <strong>7-day money-back guarantee</strong>: request a full refund from your <a href="${safeAccountUrl}" style="${linkStyle}">account page</a> within 7 days of the charge. Your access ends when the refund is issued, and the guarantee is limited to one refund per customer.`
-    : null;
+  // After a free period the guarantee's 7 days start at this charge. It follows
+  // the cancel line: canceling before the date costs nothing, and this is the
+  // safety net after it.
+  const moneyBack = opts.moneyBack ? firstPaymentMoneyBack(accountUrl) : null;
+  const moneyBackText = moneyBack?.text ?? null;
+  const moneyBackHtml = moneyBack?.html ?? null;
 
   const thanks =
     "Either way, thanks for giving ZeroGEX a try - if there's anything I can do to make it more useful for you, just reply to this email. I read every message.";
@@ -4885,6 +4895,16 @@ export type RenewalReminderEmailOptions = {
   // null when that could not be read — the email then names no figure rather
   // than guess one.
   amountFormatted: string | null;
+  // Set when the period ending is a FREE first period: a 100%-off promotion
+  // code covered the plan's first quarter or year, and nothing has been paid on
+  // the subscription yet (inUnpaidFreeFirstPeriod, core/subscriberBucket.ts).
+  // Stripe calls the coming charge a renewal, but to the member it is their
+  // first payment, so the email says that instead: the free period ends, the
+  // first payment is charged, cancel before it and nothing is charged.
+  // `cadence` names the period ("your free year"); `moneyBack` says the
+  // subscription was sold under the 7-day guarantee (Stripe metadata
+  // money_back=1), which this first payment starts.
+  freeFirstPeriod?: { cadence: BillingCadence; moneyBack: boolean } | null;
 };
 
 // The advance notice for a prepaid plan's automatic renewal
@@ -4895,6 +4915,7 @@ export function buildRenewalReminderEmail(opts: RenewalReminderEmailOptions): {
   text: string;
   html: string;
 } {
+  if (opts.freeFirstPeriod) return buildFirstPaymentReminderEmail(opts, opts.freeFirstPeriod);
   const when = formatTrialEndDateTime(opts.renewalIso);
   const day = formatTrialEndDate(opts.renewalIso);
   const accountUrl = `${getAppUrl()}/account`;
@@ -4927,6 +4948,60 @@ export function buildRenewalReminderEmail(opts: RenewalReminderEmailOptions): {
       <p>${escapeHtml(renewLine)}</p>
       <p>${escapeHtml(keepLine)}</p>
       <p>To cancel, use the <strong>Cancel subscription</strong> link on your <a href="${escapeHtml(accountUrl)}" style="color: #f5b400; font-weight: 600;">account page</a> any time before then; to switch plans, use Manage Subscription on the same page. Canceling stops the renewal; you keep access until the end of the period you've already paid for.</p>
+      <p>Questions about your plan? Just reply to this email.</p>
+      <p>Best,<br>Michael<br>Founder, ZeroGEX</p>
+    </div>
+  `.trim();
+
+  return { subject, text, html };
+}
+
+// The renewal reminder for a quarterly or annual plan whose first period was
+// free. Same timing, same facts and the same cancel route as the renewal
+// wording, minus the two things that are not true here: nothing "renews" from
+// the member's side (this is their first payment), and they have not "already
+// paid for" the period they keep after canceling. The 48h reminder after a
+// free month (buildFreePeriodReminderEmail) leaves these plans to this email.
+function buildFirstPaymentReminderEmail(
+  opts: RenewalReminderEmailOptions,
+  free: { cadence: BillingCadence; moneyBack: boolean },
+): { subject: string; text: string; html: string } {
+  const when = formatTrialEndDateTime(opts.renewalIso);
+  const day = formatTrialEndDate(opts.renewalIso);
+  const accountUrl = `${getAppUrl()}/account`;
+  const noun = FREE_PERIOD_NOUN[free.cadence];
+  const subject = `Your free ${noun} of ZeroGEX ends on ${day}`;
+  const firstChargeLine = opts.amountFormatted
+    ? `The free ${noun} on your ZeroGEX ${opts.planLabel} subscription ends on ${when}. Your first payment, ${opts.amountFormatted}, will be charged automatically then to your payment method on file.`
+    : `The free ${noun} on your ZeroGEX ${opts.planLabel} subscription ends on ${when}. Your first payment will be charged automatically then, at your plan's current rate, to your payment method on file.`;
+  const keepLine = "If you'd like to keep it, there's nothing to do - your access simply continues.";
+  const cancelEnd = `to switch plans, use Manage Subscription on the same page. If you cancel, you keep access until your free ${noun} ends.`;
+  const moneyBack = free.moneyBack ? firstPaymentMoneyBack(accountUrl) : null;
+
+  const text = [
+    'Hello,',
+    '',
+    firstChargeLine,
+    '',
+    keepLine,
+    '',
+    `To cancel, use the Cancel subscription link on your account page (${accountUrl}) any time before then and you won't be charged; ${cancelEnd}`,
+    '',
+    ...(moneyBack ? [moneyBack.text, ''] : []),
+    'Questions about your plan? Just reply to this email.',
+    '',
+    'Best,',
+    'Michael',
+    'Founder, ZeroGEX',
+  ].join('\n');
+
+  const html = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #1a1a1a; max-width: 560px; margin: 0 auto; padding: 24px; line-height: 1.5;">
+      <p>Hello,</p>
+      <p>${escapeHtml(firstChargeLine)}</p>
+      <p>${escapeHtml(keepLine)}</p>
+      <p>To cancel, use the <strong>Cancel subscription</strong> link on your <a href="${escapeHtml(accountUrl)}" style="color: #f5b400; font-weight: 600;">account page</a> any time before then and you won't be charged; ${escapeHtml(cancelEnd)}</p>
+      ${moneyBack ? `<p>${moneyBack.html}</p>` : ''}
       <p>Questions about your plan? Just reply to this email.</p>
       <p>Best,<br>Michael<br>Founder, ZeroGEX</p>
     </div>
