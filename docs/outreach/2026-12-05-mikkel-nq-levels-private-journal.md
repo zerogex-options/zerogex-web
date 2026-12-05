@@ -16,7 +16,8 @@ permission for three more things, because the Terms say to ask:
 
 He offers to change the attribution, call less often, or use only the embed.
 
-> **Status:** draft, not sent.
+> **Status:** sent Sat Dec 5. Nothing owed. Next move is his, if any; see
+> "If he replies".
 
 ## The read
 
