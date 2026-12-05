@@ -4901,12 +4901,12 @@ export type RenewalReminderEmailOptions = {
   // than guess one.
   amountFormatted: string | null;
   // Set when the coming charge is the member's first payment: a 100%-off
-  // promotion code covered the plan's first quarter or year, and nothing on the
-  // subscription has taken money yet (awaitingFirstCharge,
-  // core/freePeriodReminder.ts). Stripe calls the coming charge a renewal, but
-  // to the member it is their first payment, so the email says that instead:
-  // the free period ends, the first payment is charged, cancel before it and
-  // nothing is charged.
+  // promotion code covered the plan's first quarter or year (from signup, or
+  // after a trial), and nothing on the subscription has taken money yet
+  // (awaitingFirstCharge, core/freePeriodReminder.ts). Stripe calls the coming
+  // charge a renewal, but to the member it is their first payment, so the email
+  // says that instead: the free period ends, the first payment is charged,
+  // cancel before it and nothing is charged.
   // `cadence` names the period ("your free year"); `moneyBack` says the
   // subscription was sold under the 7-day guarantee (Stripe metadata
   // money_back=1), which this first payment starts. `severalPeriods` says the

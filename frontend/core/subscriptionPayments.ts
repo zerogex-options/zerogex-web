@@ -258,19 +258,18 @@ export function acceptsSubscriptionPaymentStamp(input: {
 }
 
 /**
- * Whether money has actually been taken on ONE subscription, and whether a
- * renewal on it was free too: what the reminders sent before a first real
- * charge need (core/freePeriodReminder.ts, scripts/send-trial-reminders.mts,
+ * Whether money has actually been taken on ONE subscription, and how many of
+ * its renewals were free: what the reminders sent before a first real charge
+ * need (core/freePeriodReminder.ts, scripts/send-trial-reminders.mts,
  * scripts/send-renewal-reminders.mts).
  *
- * users.last_paid_subscription_id cannot answer this. The webhook moves it
- * (stampSubscriptionPayment, gated by acceptsSubscriptionPaymentStamp above) for
- * every paid invoice but a $0 opening one, $0 renewals included: a conversion
- * paid with banked referral credit still converts the member, and that is the
- * question it exists for. But a promotion code that is 100% off for several
- * months settles each renewal inside it at $0 too, and the member has still
- * paid nothing; reading the pointer, the reminders lost them at the first of
- * those renewals and said nothing before the real charge.
+ * users.last_paid_subscription_id cannot answer this. The webhook moves it for
+ * every invoice that bought something, a $0 renewal paid from account credit
+ * included (a conversion paid with a banked referral month still converts the
+ * member, which is the question the pointer exists for), and before it learned
+ * to skip a renewal a discount covered in full (isNothingOwedInvoice above) it
+ * moved for those too. Either way the member has still paid nothing, and their
+ * first real charge is still to come.
  *
  * So this reads the two records of paid invoices themselves:
  *   - `invoicePaidMessages`: the member's `stripe_invoice_paid` audit rows,
@@ -288,10 +287,14 @@ export function acceptsSubscriptionPaymentStamp(input: {
 export type SubscriptionCharges = {
   // A paid invoice on the subscription took more than $0.
   charged: boolean;
-  // A paid $0 RENEWAL (billing_reason=subscription_cycle) on it: whatever made
-  // its first period free covered a later one too, so the free time ran longer
-  // than one billing period.
-  freeRenewal: boolean;
+  // Paid $0 RENEWALS (billing_reason=subscription_cycle) on it, counted once
+  // per invoice however many rows record it: billing periods after the opening
+  // one that a discount or an account credit covered in full. On a
+  // subscription that opened free, any one means the free time ran longer than
+  // one billing period. On a trial, the first is the period right after the
+  // trial: the refer-a-friend first month free stacked onto the Basic monthly
+  // trial, or a 100%-off code typed at checkout with a trial.
+  freeRenewals: number;
 };
 
 export function readSubscriptionCharges(
@@ -302,7 +305,7 @@ export function readSubscriptionCharges(
   },
 ): SubscriptionCharges {
   let charged = false;
-  let freeRenewal = false;
+  const freeRenewals = new Set<string>();
   // Anchored on the writer's own phrase, and on the space after the id, so one
   // id that is a prefix of another cannot match it.
   const marker = `paid for sub ${subscriptionId} `;
@@ -310,12 +313,16 @@ export function readSubscriptionCharges(
     if (!message.includes(marker)) continue;
     const amount = message.match(/\bamount=(\d+)\b/)?.[1];
     if (amount == null || Number(amount) > 0) charged = true;
-    else if (/\bbilling_reason=subscription_cycle\b/.test(message)) freeRenewal = true;
+    else if (/\bbilling_reason=subscription_cycle\b/.test(message)) {
+      // A delivery the webhook retries after a failure can record the same
+      // invoice twice.
+      freeRenewals.add(message.match(/^Invoice (\S+) paid for sub /)?.[1] ?? message);
+    }
   }
   for (const invoice of records.importedInvoices) {
     if (invoice.subscriptionId === subscriptionId && invoice.status === 'paid' && invoice.amountPaid > 0) {
       charged = true;
     }
   }
-  return { charged, freeRenewal };
+  return { charged, freeRenewals: freeRenewals.size };
 }

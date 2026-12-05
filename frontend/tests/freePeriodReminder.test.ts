@@ -4,22 +4,27 @@ import { buildFreePeriodReminderEmail } from '../core/mailer.ts';
 import {
   awaitingFirstCharge,
   freePeriodReminderSkip,
+  freePeriodsOnSubscription,
   isFreePeriodReminderDue,
   renewalReminderCovers,
+  severalFreePeriods,
   type FreePeriodReminderInput,
 } from '../core/freePeriodReminder.ts';
 import { isRenewalReminderDue } from '../core/renewalReminder.ts';
 import { inUnpaidFreeFirstPeriod } from '../core/subscriberBucket.ts';
 import { readSubscriptionCharges } from '../core/subscriptionPayments.ts';
 
-// The notice before the first real charge after a FREE first period: a plan
-// paid up front whose first period a discount covered (the refer-a-friend
-// month, a 100%-off promotion code). Stripe calls that subscription `active`
-// from day one, so the trial reminder, which looks for `trialing`, never sees
-// it, and the first real charge ($59 on Pro monthly) used to arrive a month
-// after a $0 signup with no word. Who is due is core/freePeriodReminder.ts; the
-// copy is buildFreePeriodReminderEmail; the job is scripts/send-trial-reminders.mts
-// (run end to end in tests/freePeriodReminderJob.test.ts).
+// The notice before the first real charge after a FREE period: a plan paid up
+// front whose first period a discount covered (the refer-a-friend month, a
+// 100%-off promotion code), or a trial whose first bill after it a discount
+// covered (the same month stacked onto the Basic monthly trial, or a 100%-off
+// code typed at checkout with a trial). Stripe calls both `active` through the
+// free time, so the trial reminder, which looks for `trialing`, never sees
+// them, and the first real charge ($59 on Pro monthly) used to arrive a month
+// after the last notice with no word. Who is due is core/freePeriodReminder.ts;
+// the copy is buildFreePeriodReminderEmail; the job is
+// scripts/send-trial-reminders.mts (run end to end in
+// tests/freePeriodReminderJob.test.ts).
 
 const HOUR = 3_600_000;
 const NOW = Date.UTC(2026, 8, 12, 12, 0, 0);
@@ -38,6 +43,7 @@ function freeMonth(overrides: Partial<FreePeriodReminderInput> = {}): FreePeriod
     stripeSubscriptionId: 'sub_free',
     freeFirstPeriodSubscriptionId: 'sub_free',
     chargedOnSubscription: false,
+    freeRenewalsOnSubscription: 0,
     cadence: 'monthly',
     periodEndIso: iso(NOW + 48 * HOUR),
     sentForSubscriptionId: null,
@@ -58,10 +64,10 @@ test('a monthly member whose free first period ends in the window is due', () =>
   assert.equal(freePeriodReminderSkip(freeMonth({ tier: 'starter' })), null);
 });
 
-test('only a subscription that opened free, with no money taken on it yet', () => {
+test('only a subscription with a free billing period on it, and no money taken on it yet', () => {
   // A trial is the trial reminder's.
   assert.equal(freePeriodReminderSkip(freeMonth({ subscriptionStatus: 'trialing' })), 'not_free_period');
-  // An ordinary paid start never opened free.
+  // An ordinary paid start never opened free, and no renewal on it was free.
   assert.equal(freePeriodReminderSkip(freeMonth({ freeFirstPeriodSubscriptionId: null })), 'not_free_period');
   // The free period belonged to an earlier subscription; this one is paid.
   assert.equal(freePeriodReminderSkip(freeMonth({ freeFirstPeriodSubscriptionId: 'sub_old' })), 'not_free_period');
@@ -89,8 +95,9 @@ test('a payment recorded on an earlier subscription does not count against this 
 test('a code free for several months keeps the member due through its $0 renewals', () => {
   // Three free months: the opening invoice and two renewals, all $0. The admin
   // headcount's pointer (last_paid_subscription_id) moved at the first $0
-  // renewal, so by its rule this member left the free period two months before
-  // the first real charge, and the reminder used to drop them right there.
+  // renewal (as it did before the webhook learned to skip one a discount
+  // covered), so by its rule this member left the free period two months
+  // before the first real charge, and the reminder used to drop them there.
   const records = {
     invoicePaidMessages: [
       'Invoice in_1 paid for sub sub_free amount=0 billing_reason=subscription_create period_end=1 price=price_pro',
@@ -110,16 +117,19 @@ test('a code free for several months keeps the member due through its $0 renewal
     "the headcount's rule, which counts a $0 renewal as paid",
   );
   const charges = readSubscriptionCharges('sub_free', records);
-  assert.deepEqual(charges, { charged: false, freeRenewal: true });
+  assert.deepEqual(charges, { charged: false, freeRenewals: 2 });
+  const freeTime = {
+    stripeSubscriptionId: 'sub_free',
+    freeFirstPeriodSubscriptionId: 'sub_free',
+    chargedOnSubscription: charges.charged,
+    freeRenewalsOnSubscription: charges.freeRenewals,
+  };
+  assert.equal(awaitingFirstCharge(freeTime), true);
+  assert.equal(severalFreePeriods(freeTime), true, 'three free months, so "free period"');
   assert.equal(
-    awaitingFirstCharge({
-      stripeSubscriptionId: 'sub_free',
-      freeFirstPeriodSubscriptionId: 'sub_free',
-      chargedOnSubscription: charges.charged,
-    }),
-    true,
+    freePeriodReminderSkip(freeMonth({ chargedOnSubscription: charges.charged, freeRenewalsOnSubscription: 2 })),
+    null,
   );
-  assert.equal(freePeriodReminderSkip(freeMonth({ chargedOnSubscription: charges.charged })), null);
 
   // Once the first real charge clears, never again.
   const paid = readSubscriptionCharges('sub_free', {
@@ -132,13 +142,70 @@ test('a code free for several months keeps the member due through its $0 renewal
   assert.equal(freePeriodReminderSkip(freeMonth({ chargedOnSubscription: paid.charged })), 'already_charged');
 });
 
-test('awaitingFirstCharge: opened free and nothing taken since, on the subscription they are on', () => {
-  const base = { stripeSubscriptionId: 'sub_free', freeFirstPeriodSubscriptionId: 'sub_free', chargedOnSubscription: false };
+test('awaitingFirstCharge: a free period and nothing taken since, on the subscription they are on', () => {
+  const base = {
+    stripeSubscriptionId: 'sub_free',
+    freeFirstPeriodSubscriptionId: 'sub_free',
+    chargedOnSubscription: false,
+    freeRenewalsOnSubscription: 0,
+  };
   assert.equal(awaitingFirstCharge(base), true);
   assert.equal(awaitingFirstCharge({ ...base, chargedOnSubscription: true }), false);
   assert.equal(awaitingFirstCharge({ ...base, freeFirstPeriodSubscriptionId: 'sub_old' }), false);
   assert.equal(awaitingFirstCharge({ ...base, freeFirstPeriodSubscriptionId: null }), false);
   assert.equal(awaitingFirstCharge({ ...base, stripeSubscriptionId: null }), false);
+  // A trial whose first bill after it was $0: no column marks it, the free
+  // renewal does.
+  const trial = { ...base, freeFirstPeriodSubscriptionId: null, freeRenewalsOnSubscription: 1 };
+  assert.equal(awaitingFirstCharge(trial), true);
+  assert.equal(awaitingFirstCharge({ ...trial, chargedOnSubscription: true }), false);
+  assert.equal(awaitingFirstCharge({ ...trial, stripeSubscriptionId: null }), false);
+});
+
+test('a trial whose first month after it was free is reminded before the first real charge', () => {
+  // The refer-a-friend month on the Basic monthly trial: the trial reminder
+  // went out before the trial ended, but that bill was $0, and the first real
+  // charge comes when this month ends.
+  const trialFreeMonth = (overrides: Partial<FreePeriodReminderInput> = {}) =>
+    freeMonth({
+      tier: 'basic',
+      stripeSubscriptionId: 'sub_trial',
+      freeFirstPeriodSubscriptionId: null,
+      freeRenewalsOnSubscription: 1,
+      ...overrides,
+    });
+  assert.equal(freePeriodReminderSkip(trialFreeMonth()), null);
+  // While still trialing it is the trial reminder's; with no $0 bill after the
+  // trial, the charge at its end was the first and the trial reminder named it.
+  assert.equal(freePeriodReminderSkip(trialFreeMonth({ subscriptionStatus: 'trialing' })), 'not_free_period');
+  assert.equal(freePeriodReminderSkip(trialFreeMonth({ freeRenewalsOnSubscription: 0 })), 'not_free_period');
+  // Paid since: an ordinary member.
+  assert.equal(freePeriodReminderSkip(trialFreeMonth({ chargedOnSubscription: true })), 'already_charged');
+  // The same rules as any free period after that.
+  assert.equal(freePeriodReminderSkip(trialFreeMonth({ cancelAtPeriodEnd: true })), 'canceling');
+  assert.equal(freePeriodReminderSkip(trialFreeMonth({ tier: 'public' })), 'paused');
+  assert.equal(freePeriodReminderSkip(trialFreeMonth({ cadence: 'annual' })), 'renewal_reminder_covers');
+  assert.equal(freePeriodReminderSkip(trialFreeMonth({ sentForSubscriptionId: 'sub_trial' })), 'already_sent');
+  assert.equal(freePeriodReminderSkip(trialFreeMonth({ periodEndIso: iso(NOW + 20 * HOUR) })), 'outside_window');
+});
+
+test('how many periods were free: the opening one if it was, and each $0 renewal; a trial is not one', () => {
+  const opened = {
+    stripeSubscriptionId: 'sub_free',
+    freeFirstPeriodSubscriptionId: 'sub_free',
+    chargedOnSubscription: false,
+    freeRenewalsOnSubscription: 0,
+  };
+  assert.equal(freePeriodsOnSubscription(opened), 1);
+  assert.equal(severalFreePeriods(opened), false, 'one free month: "your free month"');
+  assert.equal(severalFreePeriods({ ...opened, freeRenewalsOnSubscription: 1 }), true);
+
+  const trial = { ...opened, freeFirstPeriodSubscriptionId: null, freeRenewalsOnSubscription: 1 };
+  assert.equal(freePeriodsOnSubscription(trial), 1);
+  assert.equal(severalFreePeriods(trial), false, 'the referral month after a trial: "your free month"');
+  assert.equal(severalFreePeriods({ ...trial, freeRenewalsOnSubscription: 3 }), true, 'a longer code after a trial');
+  assert.equal(freePeriodsOnSubscription({ ...trial, freeRenewalsOnSubscription: 0 }), 0);
+  assert.equal(freePeriodsOnSubscription({ ...opened, stripeSubscriptionId: null }), 0);
 });
 
 test('nothing is charged while paused or set to cancel, so no notice', () => {

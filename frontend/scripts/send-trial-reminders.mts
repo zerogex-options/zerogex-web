@@ -38,25 +38,31 @@
 //   - Stamps users.trial_reminder_email_sent_at = now.
 //   - Writes a `trial_reminder_email_sent` row into audit_events.
 //
-// THE SAME NOTICE AFTER A FREE FIRST PERIOD. A plan paid up front whose first
-// period a discount covered (the refer-a-friend first month free, a 100%-off
+// THE SAME NOTICE AFTER A FREE PERIOD. A plan paid up front whose first period
+// a discount covered (the refer-a-friend first month free, a 100%-off
 // promotion code) opens `active` on a $0 invoice with no trial, so the query
 // above never sees it, yet its first real charge comes the same way a trial's
-// does: automatically, a period after a $0 signup. Those members get their own
-// email (core/mailer.ts buildFreePeriodReminderEmail) from this job, in this
-// window, with the charge and the payment method resolved exactly as above.
-// Who is due is core/freePeriodReminder.ts: a subscription that opened free and
-// has taken no money since (the payment records say so; see
-// readSubscriptionCharges in core/subscriptionPayments.ts), still going to be
-// charged, on a plan the renewal reminder does not already cover (quarterly and
-// annual get that one 7 or 30 days ahead), not yet reminded for this
-// subscription. Its latch is users.free_period_reminder_sent_for (the
-// subscription id), its audit row `free_period_reminder_email_sent`. It is a
-// billing notice like the trial reminder, so it sends regardless of the
-// marketing opt-out, and it carries no offer. Members whose next invoice Stripe
-// shows as $0 are skipped unmarked: nothing will be charged yet. A code that is
-// 100% off for several months keeps a member in the group through each $0
-// renewal, so they are reminded before the period whose invoice is real.
+// does: automatically, a period after a $0 signup. A trial whose first bill
+// after it a discount covered (the refer-a-friend first month free stacked
+// onto the Basic monthly trial, a 100%-off code typed at checkout with a
+// trial) is the same a period later: its trial reminder went out, nothing was
+// charged when the trial ended, and the first real charge comes when the free
+// month does. Those members get their own email (core/mailer.ts
+// buildFreePeriodReminderEmail) from this job, in this window, with the charge
+// and the payment method resolved exactly as above. Who is due is
+// core/freePeriodReminder.ts: a subscription with a free billing period on it
+// (it opened free, or a renewal on it was settled at $0) that has taken no
+// money since (the payment records say so; see readSubscriptionCharges in
+// core/subscriptionPayments.ts), still going to be charged, on a plan the
+// renewal reminder does not already cover (quarterly and annual get that one 7
+// or 30 days ahead), not yet reminded for this subscription. Its latch is
+// users.free_period_reminder_sent_for (the subscription id), its audit row
+// `free_period_reminder_email_sent`. It is a billing notice like the trial
+// reminder, so it sends regardless of the marketing opt-out, and it carries no
+// offer. Members whose next invoice Stripe shows as $0 are skipped unmarked:
+// nothing will be charged yet. A code that is 100% off for several months
+// keeps a member in the group through each $0 renewal, so they are reminded
+// before the period whose invoice is real.
 //
 // Why here rather than a job of its own: same window, same timer, same Stripe
 // lookups (the exact charge, the Link/wallet handling, the statement
@@ -82,6 +88,7 @@ import {
   FREE_PERIOD_REMINDER_SKIP_LABELS,
   awaitingFirstCharge,
   freePeriodReminderSkip,
+  severalFreePeriods,
   type FreePeriodReminderSkip,
 } from '../core/freePeriodReminder.ts';
 import { readSubscriptionCharges, type SubscriptionCharges } from '../core/subscriptionPayments.ts';
@@ -192,8 +199,9 @@ function usage() {
 
 Finds users whose 'trialing' subscription ends in ~${TARGET_HOURS}h and sends a
 one-time courtesy reminder email so they can cancel cleanly if they don't
-want to be charged. Members whose first billing period was free get the same
-kind of notice before their first real charge, in the same window.
+want to be charged. Members on a free billing period (the first one, or the
+first after a trial) get the same kind of notice before their first real
+charge, in the same window.
 
 Eligibility (trial):
   - subscription_status='trialing'
@@ -202,9 +210,11 @@ Eligibility (trial):
   - trial_reminder_email_sent_at IS NULL (latch; cleared on each fresh
     transition into 'trialing' by the Stripe webhook).
 
-Eligibility (free first period, core/freePeriodReminder.ts):
-  - active, still inside a free first period with nothing paid on it yet
-    (users.free_first_period_subscription_id = stripe_subscription_id)
+Eligibility (free period, core/freePeriodReminder.ts):
+  - active, nothing paid on the subscription yet, and a billing period on it
+    was free: it opened free (users.free_first_period_subscription_id =
+    stripe_subscription_id), or a renewal was settled at $0 (a trial whose
+    first month after it was free)
   - not paused, not scheduled to cancel, and not on a quarterly or annual plan
     (the renewal reminder covers those 7 or 30 days ahead)
   - current_period_end in the same window
@@ -220,12 +230,12 @@ Options:
       --no-card             With --preview-to: the reminder for a trial that
                             started without a card and still has none.
       --free-period         With --preview-to: the reminder before the first
-                            real charge after a free first period.
+                            real charge after a free period.
       --render <email>      Render THIS member's real reminder (charge + card
                             resolved live from Stripe) to .html/.txt files and
                             print the text version. Never sends, never writes to
                             the DB, ignores the send window and the sent-latch.
-                            A member in a free first period gets that reminder.
+                            A member in a free period gets that reminder.
       --out <dir>           Output directory for --render (default: OS temp dir).
   -h, --help                Show this help.
 
@@ -677,8 +687,8 @@ type FreePeriodRow = {
   free_period_reminder_sent_for: string | null;
 };
 
-// Whether anything on each member's subscription has taken money, and whether a
-// renewal on it was free too, from the two records of paid invoices
+// Whether anything on each member's subscription has taken money, and how many
+// of its renewals were free, from the two records of paid invoices
 // (readSubscriptionCharges in core/subscriptionPayments.ts has why not
 // users.last_paid_subscription_id): the webhook's stripe_invoice_paid audit
 // rows and the daily import into stripe_invoice_history. One read of each for
@@ -686,7 +696,7 @@ type FreePeriodRow = {
 // database without it the audit rows decide alone. A failed read throws, and
 // the group is not sent this run: without it a member who has been paying for
 // months would look like one whose first charge is coming.
-const NOTHING_CHARGED: SubscriptionCharges = { charged: false, freeRenewal: false };
+const NOTHING_CHARGED: SubscriptionCharges = { charged: false, freeRenewals: 0 };
 
 function readChargesFor(rows: FreePeriodRow[]): Map<string, SubscriptionCharges> {
   const charges = new Map<string, SubscriptionCharges>();
@@ -746,19 +756,33 @@ try {
   priceLookupError = err instanceof Error ? err.message : String(err);
 }
 
+// Whether the member's subscription opened free. Any other in this group had
+// its free time after a trial: the first bill after it was $0.
+function openedFree(row: FreePeriodRow): boolean {
+  return row.free_first_period_subscription_id === row.stripe_subscription_id;
+}
+
+// The subscription's free time, as core/freePeriodReminder.ts reads it.
+function freeTimeOf(row: FreePeriodRow, charges: SubscriptionCharges) {
+  return {
+    stripeSubscriptionId: row.stripe_subscription_id,
+    freeFirstPeriodSubscriptionId: row.free_first_period_subscription_id,
+    chargedOnSubscription: charges.charged,
+    freeRenewalsOnSubscription: charges.freeRenewals,
+  };
+}
+
 function freePeriodSkipFor(
   row: FreePeriodRow,
   charges: SubscriptionCharges,
   window: { startIso: string; endIso: string },
 ): FreePeriodReminderSkip | null {
   return freePeriodReminderSkip({
+    ...freeTimeOf(row, charges),
     subscriptionStatus: row.subscription_status,
     tier: row.tier,
     cancelAtPeriodEnd: Number(row.cancel_at_period_end ?? 0) === 1,
     pausedUntil: row.paused_until,
-    stripeSubscriptionId: row.stripe_subscription_id,
-    freeFirstPeriodSubscriptionId: row.free_first_period_subscription_id,
-    chargedOnSubscription: charges.charged,
     cadence: cadenceOfPrice(row.stripe_price_id),
     periodEndIso: row.current_period_end,
     sentForSubscriptionId: row.free_period_reminder_sent_for,
@@ -809,7 +833,7 @@ function freePeriodTimerVerdict(row: FreePeriodRow, charges: SubscriptionCharges
   return `no — the charge is less than ${windowClosesHours} hours away, past its window`;
 }
 
-// --render for a member inside a free first period: the free-period reminder
+// --render for a member inside a free period: the free-period reminder
 // they would get, built and written exactly as the send loop would. The email
 // ignores the window and the latch, like the trial render, so it can be
 // previewed any time; the "Timer sends" line does not (freePeriodTimerVerdict).
@@ -833,7 +857,7 @@ async function renderFreePeriodReminder(row: FreePeriodRow, charges: Subscriptio
     cadence,
     billing: next?.billing ?? null,
     moneyBack: next?.moneyBack ?? false,
-    severalPeriods: charges.freeRenewal,
+    severalPeriods: severalFreePeriods(freeTimeOf(row, charges)),
   });
   const outDir = cliArgs.out ?? os.tmpdir();
   const safeName = row.email.replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -845,11 +869,12 @@ async function renderFreePeriodReminder(row: FreePeriodRow, charges: Subscriptio
   console.log(`Rendered free-period reminder for ${row.email} — NOT sent, no DB writes.`);
   console.log(`Free period ends: ${row.current_period_end} (the first real charge)`);
   console.log(`Plan:          ${cadence ?? 'price not recognized'} (${row.stripe_price_id ?? 'no price id'})`);
+  const afterTrial = openedFree(row) ? '' : ' after the trial';
   console.log(
     `Free so far:   ${
-      charges.freeRenewal
-        ? 'more than one billing period ($0 renewals), so the email says "free period"'
-        : 'the first billing period'
+      severalFreePeriods(freeTimeOf(row, charges))
+        ? `more than one billing period${afterTrial} ($0 renewals), so the email says "free period"`
+        : `the first billing period${afterTrial}`
     }`,
   );
   console.log(`Timer sends:   ${freePeriodTimerVerdict(row, charges)}`);
@@ -897,15 +922,7 @@ if (cliArgs.render) {
     )[0];
     if (freeRow?.current_period_end && freeRow.subscription_status === 'active') {
       const charges = readChargesFor([freeRow]).get(freeRow.id) ?? NOTHING_CHARGED;
-      if (
-        awaitingFirstCharge({
-          stripeSubscriptionId: freeRow.stripe_subscription_id,
-          freeFirstPeriodSubscriptionId: freeRow.free_first_period_subscription_id,
-          chargedOnSubscription: charges.charged,
-        })
-      ) {
-        await renderFreePeriodReminder(freeRow, charges);
-      }
+      if (awaitingFirstCharge(freeTimeOf(freeRow, charges))) await renderFreePeriodReminder(freeRow, charges);
     }
   }
   const rows = querySqlite<UserRow>(
@@ -1096,13 +1113,15 @@ if (priceLookupError) {
   freePeriodNotChecked = `users has no ${missingFreePeriodColumns.join(', ')} column yet (the app adds it when it restarts on this code; a later run in the window reaches these members)`;
 } else {
   try {
+    // Every active subscription ending in the window. Which of them are in a
+    // free period is decided below from the payment records: a trial whose
+    // first month after it was free is marked on no column.
     freePeriodRows = querySqlite<FreePeriodRow>(
       dbPath,
       `SELECT ${FREE_PERIOD_SELECT}
        FROM users
        WHERE subscription_status = 'active'
-         AND free_first_period_subscription_id IS NOT NULL
-         AND free_first_period_subscription_id = stripe_subscription_id
+         AND stripe_subscription_id IS NOT NULL
          AND current_period_end IS NOT NULL
          AND current_period_end >= '${escapeSqlLiteral(lowIso)}'
          AND current_period_end <= '${escapeSqlLiteral(highIso)}'
@@ -1116,6 +1135,14 @@ if (priceLookupError) {
   if (!freePeriodBroken) {
     try {
       freePeriodCharges = readChargesFor(freePeriodRows);
+      // The group: every subscription that opened free, charged since or not
+      // (the listing says why one that was is not sent), and any other still
+      // awaiting its first charge after a $0 renewal: a trial's free month.
+      // Everyone else ending in the window is an ordinary paying member.
+      freePeriodRows = freePeriodRows.filter(
+        (row) =>
+          openedFree(row) || awaitingFirstCharge(freeTimeOf(row, freePeriodCharges.get(row.id) ?? NOTHING_CHARGED)),
+      );
     } catch (err) {
       freePeriodRows = [];
       freePeriodNotChecked = `the payment records could not be read (${err instanceof Error ? err.message : 'unknown error'})`;
@@ -1176,13 +1203,14 @@ if (eligible.length > 0) {
 if (freePeriodNotChecked) {
   console.log(`Free period:      not checked: ${freePeriodNotChecked}`);
 } else {
-  console.log(`Free period:      ${freeDue.length} due (first real charge after a free first period)`);
+  console.log(`Free period:      ${freeDue.length} due (first real charge after a free period)`);
   for (const row of freeDue.slice(0, 10)) {
-    console.log(
-      `  - ${row.email}: free period ends ${row.current_period_end}  [${cadenceOfPrice(row.stripe_price_id) ?? 'plan not recognized'}${
-        chargesOf(row).freeRenewal ? ', several periods free' : ''
-      }]`,
-    );
+    const tags = [
+      cadenceOfPrice(row.stripe_price_id) ?? 'plan not recognized',
+      openedFree(row) ? null : 'free after the trial',
+      severalFreePeriods(freeTimeOf(row, chargesOf(row))) ? 'several periods free' : null,
+    ];
+    console.log(`  - ${row.email}: free period ends ${row.current_period_end}  [${tags.filter(Boolean).join(', ')}]`);
   }
   if (freeDue.length > 10) console.log(`  ... and ${freeDue.length - 10} more`);
   const notSent = new Map<FreePeriodReminderSkip, number>();
@@ -1337,7 +1365,7 @@ for (const row of freeDue) {
       continue;
     }
 
-    const severalPeriods = chargesOf(row).freeRenewal;
+    const severalPeriods = severalFreePeriods(freeTimeOf(row, chargesOf(row)));
     await sendFreePeriodReminderEmail(row.email, {
       periodEndIso: row.current_period_end,
       cadence: cadenceOfPrice(row.stripe_price_id),
@@ -1356,6 +1384,7 @@ for (const row of freeDue) {
       `subscription=${subscriptionId}`,
       `current_period_end=${row.current_period_end}`,
       next?.billing ? `charge=${next.billing.chargeLabel}` : 'charge not read',
+      openedFree(row) ? null : 'free after the trial',
       severalPeriods ? 'several periods free' : null,
       next?.moneyBack ? 'money-back guarantee stated' : null,
     ]

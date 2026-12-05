@@ -296,14 +296,20 @@ auth/transactional emails, TradeWorkz alerts and wall alerts.
 - The 48h reminder's twin for a plan paid up front whose first period a discount made
   free (the refer-a-friend free month, or a 100%-off promotion code). Stripe calls
   those subscriptions `active` from the start, so the trial reminder never sees them.
+  Also for a trial whose first bill after it a discount covered (the refer-a-friend
+  month stacked onto the Basic monthly trial, or a 100%-off code typed at checkout
+  with a trial): the trial reminder went out, nothing was charged when the trial
+  ended, and this one goes out before the first real charge a month later.
   Sent by the same run of `send-trial-reminders.mts`, in the same window, after the
-  trial reminders. Who is due: `core/freePeriodReminder.ts`: the subscription opened
-  free and nothing on it has taken money since, read from the paid-invoice records
-  (the webhook's `stripe_invoice_paid` audit rows and `stripe_invoice_history`), not
-  from `last_paid_subscription_id`, which a $0 renewal moves too. So a code 100% off
+  trial reminders. Who is due: `core/freePeriodReminder.ts`: a billing period on the
+  subscription was free (it opened free, or a renewal on it was settled at $0) and
+  nothing on it has taken money since, read from the paid-invoice records (the
+  webhook's `stripe_invoice_paid` audit rows and `stripe_invoice_history`), not from
+  `last_paid_subscription_id`, which a $0 renewal can move too. So a code 100% off
   for several months keeps the member due through each $0 renewal, and the reminder
   goes out before the period whose invoice is real, saying "your free period"
-  (`severalPeriods`) instead of "your free month".
+  (`severalPeriods`) instead of "your free month". The dry run tags a member whose
+  free time came after a trial `free after the trial`, and so does the audit row.
 - Names when the free month ends, that the first payment is charged automatically, the
   amount and card from Stripe's upcoming invoice (neutral wording for Link or a
   wallet), what the bank statement shows, that there is nothing to do to keep it, and
@@ -439,9 +445,10 @@ auth/transactional emails, TradeWorkz alerts and wall alerts.
   upcoming-invoice preview (every discount applied). When that read fails it says "at
   your plan's current rate" rather than guess a figure. Cancel instructions are plain,
   with no retention pitch. No FOH footer.
-- **After a free first quarter or year** (a 100%-off promotion code; nothing on the
-  subscription has taken money yet, however many $0 renewals a longer code gave it,
-  `awaitingFirstCharge` in `core/freePeriodReminder.ts`), the same notice is worded as
+- **After a free first quarter or year** (a 100%-off promotion code, at signup or
+  on the first bill after a trial; nothing on the subscription has taken money yet,
+  however many $0 renewals a longer code gave it, `awaitingFirstCharge` in
+  `core/freePeriodReminder.ts`), the same notice is worded as
   the first payment it is: subject `Your free {year|quarter} of ZeroGEX ends on {date}`
   (`Your free period of ZeroGEX ends on {date}` when more than one period was free),
   "your first payment, {amount}, will be charged automatically then", cancel before
