@@ -493,7 +493,7 @@ kv(
     ? '—'
     : user.free_first_period_subscription_id === user.stripe_subscription_id
       ? 'yes — this subscription opened free (a referral month or a 100%-off code); ' +
-        'the first real charge comes at the first renewal'
+        'the first real charge is the first renewal invoice above $0'
       : `${user.free_first_period_subscription_id} (a PREVIOUS subscription)`,
 );
 kv('Paid welcome sent', orDash(user.paid_welcome_email_sent_at));

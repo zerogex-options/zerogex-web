@@ -180,11 +180,11 @@ export const CATALOG = {
     trigger: 'systemd timer', triggerDetail: 'zerogex-web-trial-reminders.timer → make trial-reminders YES=1 (same run as the trial reminder)',
     when: '48 hours BEFORE the first real charge on a plan whose first period a discount made free. Same window and sweep as the trial reminder.',
     cadence: 'Timer: 00/6:15 UTC (every 6h, +0–5m jitter)',
-    cohort: "subscription_status='active', free_first_period_subscription_id = stripe_subscription_id with nothing paid on it yet, not paused, cancel_at_period_end=0, a monthly (or unrecognized) price, current_period_end within the trial reminder's window, not deleted",
+    cohort: "subscription_status='active', free_first_period_subscription_id = stripe_subscription_id with no money taken on it yet (no paid invoice above $0 in the stripe_invoice_paid audit rows or stripe_invoice_history; $0 renewals do not count), not paused, cancel_at_period_end=0, a monthly (or unrecognized) price, current_period_end within the trial reminder's window, not deleted",
     latch: 'free_period_reminder_sent_for — the subscription id it went out for, so it is once per free period and a member back on a new free subscription is eligible again',
     optOut: 'None (billing notice — sends regardless of marketing opt-out)', foh: false,
     source: 'core/mailer.ts buildFreePeriodReminderEmail · core/freePeriodReminder.ts · scripts/send-trial-reminders.mts',
-    notes: "For the refer-a-friend free month and 100%-off promo codes: Stripe calls those subscriptions active from day one, so the trial reminder never sees them. Quotes the amount and card live from Stripe's upcoming invoice; a $0 next invoice sends nothing. Quarterly and annual plans are left to the renewal reminder, which already gives 7 or 30 days' notice of the same charge. States the 7-day money-back guarantee only when the subscription was sold under it (money_back=1 in its Stripe metadata). Carries no discount.",
+    notes: "For the refer-a-friend free month and 100%-off promo codes: Stripe calls those subscriptions active from day one, so the trial reminder never sees them. Quotes the amount and card live from Stripe's upcoming invoice; a $0 next invoice sends nothing and marks nothing, so a code 100% off for several months gets its reminder before the period whose invoice is real, worded \"your free period\" rather than \"your free month\". Quarterly and annual plans are left to the renewal reminder, which already gives 7 or 30 days' notice of the same charge. States the 7-day money-back guarantee only when the subscription was sold under it (money_back=1 in its Stripe metadata). Carries no discount.",
   },
   'renewal-reminder': {
     group: 'billing', title: 'Renewal reminder (quarterly / annual)', channel: 'member', autoSends: true,
@@ -195,7 +195,7 @@ export const CATALOG = {
     latch: 'renewal_reminder_sent_for — stores the current_period_end it was sent for, so the next period re-arms it',
     optOut: 'None (auto-renewal notice)', foh: false,
     source: 'core/mailer.ts buildRenewalReminderEmail · core/renewalReminder.ts · scripts/send-renewal-reminders.mts',
-    notes: "The auto-renewal notice the pricing page promises. Quotes the exact amount from Stripe's upcoming-invoice preview (discounts applied), or names no figure when that read fails. Monthly plans are never reminded. After a free first quarter or year (a 100%-off code, nothing paid yet) it is worded as the first payment instead of a renewal, and adds the 7-day money-back paragraph when the subscription was sold under the guarantee.",
+    notes: "The auto-renewal notice the pricing page promises. Quotes the exact amount from Stripe's upcoming-invoice preview (discounts applied), or names no figure when that read fails. Monthly plans are never reminded. After a free first quarter or year (a 100%-off code, no money taken on the subscription yet, however many $0 renewals it had) it is worded as the first payment instead of a renewal, and adds the 7-day money-back paragraph when the subscription was sold under the guarantee; if that member's next invoice is $0 too, it sends nothing and leaves the latch, so the notice comes before the real charge.",
   },
   'plan-offer': {
     group: 'billing', title: 'First-month plan offer (annual / quarterly)', channel: 'member', autoSends: true,

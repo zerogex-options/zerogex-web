@@ -6,6 +6,7 @@ import {
   isFreeFirstPeriodInvoice,
   isPaidUpFrontSignup,
   isSubscriptionPaymentEvidence,
+  readSubscriptionCharges,
   SUBSCRIPTION_PAYMENT_AUDIT_TYPES,
 } from '../core/subscriptionPayments.ts';
 import { buildSubscriberLedger, type LedgerPaymentEvent } from '../core/subscriberBucket.ts';
@@ -347,4 +348,96 @@ test('the audit trail recovers free first periods, and leaves trials out', () =>
   assert.deepEqual(freeFirstPeriodsFromAudit(rows, new Set(['sub_trial'])), [
     { userId: 'u_free', subId: 'sub_free' },
   ]);
+});
+
+// ── Whether money has been taken on a subscription (the first-charge reminders) ──
+
+// A Pro monthly subscription that opened on a code 100% off for three months:
+// the opening invoice and two renewals, all settled at $0.
+const THREE_FREE_MONTHS = [
+  invoicePaid({ id: 'in_open', sub: 'sub_free', amount: 0, reason: 'subscription_create' }),
+  invoicePaid({ id: 'in_m2', sub: 'sub_free', amount: 0, reason: 'subscription_cycle' }),
+  invoicePaid({ id: 'in_m3', sub: 'sub_free', amount: 0, reason: 'subscription_cycle' }),
+];
+const NO_IMPORT: Array<{ subscriptionId: string | null; status: string; amountPaid: number }> = [];
+
+test('$0 renewals under a longer free code are not money taken', () => {
+  // The admin pointer moves on each of these, which is why the reminders read
+  // the invoices themselves.
+  assert.deepEqual(
+    readSubscriptionCharges('sub_free', { invoicePaidMessages: THREE_FREE_MONTHS, importedInvoices: NO_IMPORT }),
+    { charged: false, freeRenewal: true },
+  );
+  // Only the opening invoice so far: one free period, nothing taken.
+  assert.deepEqual(
+    readSubscriptionCharges('sub_free', { invoicePaidMessages: THREE_FREE_MONTHS.slice(0, 1), importedInvoices: NO_IMPORT }),
+    { charged: false, freeRenewal: false },
+  );
+  // No records at all reads the same way.
+  assert.deepEqual(readSubscriptionCharges('sub_free', { invoicePaidMessages: [], importedInvoices: NO_IMPORT }), {
+    charged: false,
+    freeRenewal: false,
+  });
+});
+
+test('any invoice that took money on the subscription counts, in either record', () => {
+  const firstRealCharge = invoicePaid({ id: 'in_m4', sub: 'sub_free', amount: 5900, reason: 'subscription_cycle' });
+  assert.equal(
+    readSubscriptionCharges('sub_free', {
+      invoicePaidMessages: [...THREE_FREE_MONTHS, firstRealCharge],
+      importedInvoices: NO_IMPORT,
+    }).charged,
+    true,
+  );
+  // A prorated charge for a plan switch is money too.
+  assert.equal(
+    readSubscriptionCharges('sub_free', {
+      invoicePaidMessages: [invoicePaid({ sub: 'sub_free', amount: 1200, reason: 'subscription_update' })],
+      importedInvoices: NO_IMPORT,
+    }).charged,
+    true,
+  );
+  // Only Stripe's imported list has it (the audit row is missing).
+  assert.equal(
+    readSubscriptionCharges('sub_free', {
+      invoicePaidMessages: THREE_FREE_MONTHS,
+      importedInvoices: [{ subscriptionId: 'sub_free', status: 'paid', amountPaid: 5900 }],
+    }).charged,
+    true,
+  );
+});
+
+test("another subscription's payments say nothing about this one", () => {
+  // A returning member's earlier subscription, and an id that merely starts
+  // with this one's.
+  const records = {
+    invoicePaidMessages: [
+      ...THREE_FREE_MONTHS,
+      invoicePaid({ sub: 'sub_old', amount: 5900 }),
+      invoicePaid({ sub: 'sub_free2', amount: 5900 }),
+    ],
+    importedInvoices: [
+      { subscriptionId: 'sub_old', status: 'paid', amountPaid: 5900 },
+      { subscriptionId: null, status: 'paid', amountPaid: 5900 },
+    ],
+  };
+  assert.deepEqual(readSubscriptionCharges('sub_free', records), { charged: false, freeRenewal: true });
+});
+
+test('an amount that does not parse counts as money taken', () => {
+  // Never tell a paying member their free period is ending.
+  assert.equal(
+    readSubscriptionCharges('sub_free', {
+      invoicePaidMessages: ['Invoice in_1 paid for sub sub_free amount=unknown billing_reason=subscription_cycle'],
+      importedInvoices: NO_IMPORT,
+    }).charged,
+    true,
+  );
+  assert.equal(
+    readSubscriptionCharges('sub_free', {
+      invoicePaidMessages: ['Invoice in_1 paid for sub sub_free billing_reason=subscription_cycle'],
+      importedInvoices: NO_IMPORT,
+    }).charged,
+    true,
+  );
 });

@@ -107,14 +107,44 @@ test('after a free first period, canceling in time means no charge, and access l
 
 test('a free first quarter is named as one', () => {
   const { subject, text } = buildRenewalReminderEmail({
-    planLabel: 'Basic (quarterly)',
+    planLabel: 'Pro (quarterly)',
     renewalIso: '2027-01-14T15:00:00.000Z',
     amountFormatted: '$115.00',
     freeFirstPeriod: { cadence: 'quarterly', moneyBack: false },
   });
   assert.equal(subject, 'Your free quarter of ZeroGEX ends on January 14, 2027');
-  assert.match(text, /The free quarter on your ZeroGEX Basic \(quarterly\) subscription ends on January 14, 2027 at 10:00 AM EST\./);
+  assert.match(text, /The free quarter on your ZeroGEX Pro \(quarterly\) subscription ends on January 14, 2027 at 10:00 AM EST\./);
   assert.match(text, /you keep access until your free quarter ends\./);
+});
+
+test('after several free quarters it speaks of the free period', () => {
+  // A code 100% off for six months on a quarterly plan: two free quarters, and
+  // the first real charge at the end of the second.
+  const { subject, text, html } = buildRenewalReminderEmail({
+    planLabel: 'Pro (quarterly)',
+    renewalIso: '2027-01-14T15:00:00.000Z',
+    amountFormatted: '$115.00',
+    freeFirstPeriod: { cadence: 'quarterly', moneyBack: false, severalPeriods: true },
+  });
+  assert.equal(subject, 'Your free period of ZeroGEX ends on January 14, 2027');
+  assert.match(
+    text,
+    /The free period on your ZeroGEX Pro \(quarterly\) subscription ends on January 14, 2027 at 10:00 AM EST\. Your first payment, \$115\.00, will be charged automatically then/,
+  );
+  assert.match(text, /If you cancel, you keep access until your free period ends\./);
+  for (const part of [subject, text, html]) {
+    assert.doesNotMatch(part, /free quarter|renew|already paid/i);
+  }
+  // Off or omitted, one free quarter is still named as one.
+  assert.equal(
+    buildRenewalReminderEmail({
+      planLabel: 'Pro (quarterly)',
+      renewalIso: '2027-01-14T15:00:00.000Z',
+      amountFormatted: '$115.00',
+      freeFirstPeriod: { cadence: 'quarterly', moneyBack: false, severalPeriods: false },
+    }).subject,
+    'Your free quarter of ZeroGEX ends on January 14, 2027',
+  );
 });
 
 test('after a free first period with no amount from Stripe, it names no figure', () => {
