@@ -1186,6 +1186,11 @@ export type FreePeriodReminderEmailOptions = {
   // no guarantee (for instance, a returning member on the trial plan), and
   // neither does one whose stamp could not be read.
   moneyBack?: boolean;
+  // More than one billing period has been free: a promotion code 100% off for
+  // several months (or an account credit) covered the renewals too. The email
+  // then speaks of the free period rather than "your free month", which would
+  // undercount it. False or omitted names the one period by the cadence.
+  severalPeriods?: boolean;
 };
 
 const FREE_PERIOD_NOUN: Record<BillingCadence, string> = {
@@ -1221,7 +1226,7 @@ export function buildFreePeriodReminderEmail(opts: FreePeriodReminderEmailOption
   text: string;
 } {
   const when = formatTrialEndDateTime(opts.periodEndIso);
-  const noun = opts.cadence ? FREE_PERIOD_NOUN[opts.cadence] : null;
+  const noun = opts.cadence && !opts.severalPeriods ? FREE_PERIOD_NOUN[opts.cadence] : null;
   const subject = noun ? `Your free ${noun} of ZeroGEX ends in 2 days` : 'Your free period on ZeroGEX ends in 2 days';
   const freeThing = noun ? `free ${noun}` : 'free period';
 
@@ -4895,16 +4900,20 @@ export type RenewalReminderEmailOptions = {
   // null when that could not be read — the email then names no figure rather
   // than guess one.
   amountFormatted: string | null;
-  // Set when the period ending is a FREE first period: a 100%-off promotion
-  // code covered the plan's first quarter or year, and nothing has been paid on
-  // the subscription yet (inUnpaidFreeFirstPeriod, core/subscriberBucket.ts).
-  // Stripe calls the coming charge a renewal, but to the member it is their
-  // first payment, so the email says that instead: the free period ends, the
-  // first payment is charged, cancel before it and nothing is charged.
+  // Set when the coming charge is the member's first payment: a 100%-off
+  // promotion code covered the plan's first quarter or year, and nothing on the
+  // subscription has taken money yet (awaitingFirstCharge,
+  // core/freePeriodReminder.ts). Stripe calls the coming charge a renewal, but
+  // to the member it is their first payment, so the email says that instead:
+  // the free period ends, the first payment is charged, cancel before it and
+  // nothing is charged.
   // `cadence` names the period ("your free year"); `moneyBack` says the
   // subscription was sold under the 7-day guarantee (Stripe metadata
-  // money_back=1), which this first payment starts.
-  freeFirstPeriod?: { cadence: BillingCadence; moneyBack: boolean } | null;
+  // money_back=1), which this first payment starts. `severalPeriods` says the
+  // free time ran longer than one billing period (a code 100% off for more than
+  // a quarter or a year, settled at $0 at each renewal inside it), so the email
+  // says "your free period" instead.
+  freeFirstPeriod?: { cadence: BillingCadence; moneyBack: boolean; severalPeriods?: boolean } | null;
 };
 
 // The advance notice for a prepaid plan's automatic renewal
@@ -4964,12 +4973,12 @@ export function buildRenewalReminderEmail(opts: RenewalReminderEmailOptions): {
 // free month (buildFreePeriodReminderEmail) leaves these plans to this email.
 function buildFirstPaymentReminderEmail(
   opts: RenewalReminderEmailOptions,
-  free: { cadence: BillingCadence; moneyBack: boolean },
+  free: { cadence: BillingCadence; moneyBack: boolean; severalPeriods?: boolean },
 ): { subject: string; text: string; html: string } {
   const when = formatTrialEndDateTime(opts.renewalIso);
   const day = formatTrialEndDate(opts.renewalIso);
   const accountUrl = `${getAppUrl()}/account`;
-  const noun = FREE_PERIOD_NOUN[free.cadence];
+  const noun = free.severalPeriods ? 'period' : FREE_PERIOD_NOUN[free.cadence];
   const subject = `Your free ${noun} of ZeroGEX ends on ${day}`;
   const firstChargeLine = opts.amountFormatted
     ? `The free ${noun} on your ZeroGEX ${opts.planLabel} subscription ends on ${when}. Your first payment, ${opts.amountFormatted}, will be charged automatically then to your payment method on file.`

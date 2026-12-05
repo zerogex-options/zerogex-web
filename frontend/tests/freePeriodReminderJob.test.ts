@@ -23,7 +23,7 @@ import {
 // Stripe by tests/support/stub-http.mts. Who is due and what the email says
 // are unit-tested in tests/freePeriodReminder.test.ts.
 
-const { dir, fixture, member, run, runWhileLocked } = await createBusyDb('free-period-reminder');
+const { dir, fixture, member, audit, run, runWhileLocked } = await createBusyDb('free-period-reminder');
 
 // The plan table core/stripe.ts builds from STRIPE_PRICE_*: how the job tells a
 // monthly plan from a quarterly or annual one.
@@ -288,6 +288,91 @@ test('no guarantee stamp, no guarantee paragraph', { skip: sqlite3Missing }, (t)
   const email = emailTo(f, 'free-month@example.com');
   assert.match(email.text, /\$59\.00\/month/);
   assert.doesNotMatch(email.text, /money-back|refund/i);
+});
+
+// The webhook's stripe_invoice_paid audit row for one paid invoice, verbatim.
+const invoicePaid = (id: string, sub: string, amount: number, reason: string) =>
+  `Invoice ${id} paid for sub ${sub} amount=${amount} billing_reason=${reason} period_end=1792064603 price=price_pro_monthly`;
+
+test('a code free for several months: kept through its $0 renewals, reminded before the first real charge', { skip: sqlite3Missing }, (t) => {
+  const f = fixture(t, 'several-free-months');
+  // Opened at $0 and renewed at $0 a month later. That renewal moved the
+  // admin's paid pointer (last_paid_subscription_id) though no money was
+  // taken, which is where the reminder used to lose this member.
+  const id = freeMonthMember(f, 'three-free@example.com', {
+    last_paid_subscription_id: 'sub_free',
+    last_paid_invoice_at: at(-28 * DAY),
+  });
+  audit(f, id, 'stripe_invoice_paid', at(-58 * DAY), invoicePaid('in_open', 'sub_free', 0, 'subscription_create'));
+  audit(f, id, 'stripe_invoice_paid', at(-28 * DAY), invoicePaid('in_m2', 'sub_free', 0, 'subscription_cycle'));
+  // Opened free too, but money has been taken since: on the webhook's record,
+  // and on Stripe's imported list alone.
+  const paying = freeMonthMember(f, 'paying@example.com', {
+    stripe_subscription_id: 'sub_paying',
+    last_paid_subscription_id: 'sub_paying',
+    last_paid_invoice_at: at(-28 * DAY),
+  });
+  audit(f, paying, 'stripe_invoice_paid', at(-28 * DAY), invoicePaid('in_p2', 'sub_paying', 5900, 'subscription_cycle'));
+  const imported = freeMonthMember(f, 'imported@example.com', { stripe_subscription_id: 'sub_imported' });
+  f.db
+    .prepare(
+      `INSERT INTO stripe_invoice_history
+         (invoice_id, user_id, customer_id, subscription_id, price_id, status, billing_reason, amount_paid, currency, paid_at, imported_at)
+       VALUES ('in_i2', ?, 'cus_imported', 'sub_imported', 'price_pro_monthly', 'paid', 'subscription_cycle', 5900, 'usd', ?, ?)`,
+    )
+    .run(imported, at(-28 * DAY), at(-DAY));
+
+  const dry = run(f, 'send-trial-reminders.mts', ['--dry-run'], { env: PRICES });
+  assert.equal(dry.status, 0, dry.stderr + dry.stdout);
+  assert.match(dry.stdout, /^Free period: +1 due/m);
+  assert.match(dry.stdout, /^ {2}- three-free@example\.com: free period ends \S+ {2}\[monthly, several periods free\]$/m);
+  assert.match(dry.stdout, /^ {2}\(2 not sent: already charged on this subscription, so the next charge is not their first\)$/m);
+
+  // The code covers the next month too: nothing is charged, so nothing is
+  // said, and nothing is marked.
+  const early = run(f, 'send-trial-reminders.mts', ['--yes'], stripeAnswers({ amountDue: 0 }));
+  assert.equal(early.status, 0, early.stderr + early.stdout);
+  assert.match(early.stdout, /SKIP three-free@example\.com: the next invoice is \$0, so nothing is charged when this period ends/);
+  assert.deepEqual(sentTo(f), []);
+  assert.equal(column(f, id, 'free_period_reminder_sent_for'), null);
+
+  // The period whose invoice is real.
+  const due = run(f, 'send-trial-reminders.mts', ['--yes'], stripeAnswers());
+  assert.equal(due.status, 0, due.stderr + due.stdout);
+  assert.deepEqual(sentTo(f), ['three-free@example.com']);
+  const email = emailTo(f, 'three-free@example.com');
+  assert.equal(email.subject, 'Your free period on ZeroGEX ends in 2 days');
+  assert.match(email.text, /the free period on your ZeroGEX subscription ends on .*\. Your first payment will be charged automatically then/);
+  assert.match(email.text, /Your paid subscription will begin at \$59\.00\/month using your Visa card ending in 4242\./);
+  assert.match(email.text, /your first payment is covered by our 7-day money-back guarantee/);
+  assert.doesNotMatch(email.text, /free month/);
+  assert.equal(column(f, id, 'free_period_reminder_sent_for'), 'sub_free');
+  const auditRow = f.db
+    .prepare("SELECT message FROM audit_events WHERE type = 'free_period_reminder_email_sent' AND user_id = ?")
+    .get(id) as { message: string };
+  assert.match(auditRow.message, /; several periods free;/);
+  for (const other of [paying, imported]) {
+    assert.equal(column(f, other, 'free_period_reminder_sent_for'), null);
+    assert.equal(auditCount(f, 'free_period_reminder_email_sent', other), 0);
+  }
+});
+
+test('--render a member several free months in shows the free-period wording', { skip: sqlite3Missing }, (t) => {
+  const f = fixture(t, 'render-several');
+  const id = freeMonthMember(f, 'three-free@example.com', {
+    last_paid_subscription_id: 'sub_free',
+    last_paid_invoice_at: at(-28 * DAY),
+  });
+  audit(f, id, 'stripe_invoice_paid', at(-58 * DAY), invoicePaid('in_open', 'sub_free', 0, 'subscription_create'));
+  audit(f, id, 'stripe_invoice_paid', at(-28 * DAY), invoicePaid('in_m2', 'sub_free', 0, 'subscription_cycle'));
+
+  const result = run(f, 'send-trial-reminders.mts', ['--render', 'three-free@example.com', '--out', dir], stripeAnswers());
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.match(result.stdout, /Rendered free-period reminder for three-free@example\.com/);
+  assert.match(result.stdout, /^Free so far: +more than one billing period/m);
+  assert.match(result.stdout, /^Timer sends: +yes, if it ran now \(the charge is 36 to 51 hours away\)$/m);
+  assert.match(result.stdout, /^Subject: +Your free period on ZeroGEX ends in 2 days$/m);
+  assert.deepEqual(sentTo(f), []);
 });
 
 test('a $0 next invoice charges nothing, so nothing is sent and nothing is marked', { skip: sqlite3Missing }, (t) => {

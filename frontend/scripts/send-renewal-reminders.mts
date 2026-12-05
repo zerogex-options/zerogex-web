@@ -21,15 +21,19 @@
 // STRIPE_SECRET_KEY, or on a per-member Stripe error, it says "at your plan's
 // current rate" instead of guessing a figure.
 //
-// A plan whose first quarter or year was free (a 100%-off promotion code; the
-// subscription opened on a $0 invoice and nothing has been paid on it since,
-// core/subscriberBucket.ts inUnpaidFreeFirstPeriod) gets the same notice in the
-// words that are true for it: the free period ends and the FIRST payment is
-// charged, not a renewal of a period already paid for. If the subscription was
-// sold under the 7-day money-back guarantee (Stripe metadata money_back=1, read
-// live), it says this first payment is covered. This is the only reminder
-// these members get before that charge: the 48h one in send-trial-reminders.mts
-// leaves quarterly and annual plans to this job.
+// A plan whose first quarter or year was free (a 100%-off promotion code: the
+// subscription opened on a $0 invoice, and nothing on it has taken money since,
+// however many $0 renewals a longer code gave it; awaitingFirstCharge in
+// core/freePeriodReminder.ts, read from the payment records) gets the same
+// notice in the words that are true for it: the free period ends and the FIRST
+// payment is charged, not a renewal of a period already paid for. If the
+// subscription was sold under the 7-day money-back guarantee (Stripe metadata
+// money_back=1, read live), it says this first payment is covered. When that
+// member's next invoice is $0 as well (the code covers the next period too),
+// nothing is charged, so nothing is sent and the latch is left alone; a later
+// run sends the notice before the period whose invoice is real. This is the
+// only reminder these members get before that charge: the 48h one in
+// send-trial-reminders.mts leaves quarterly and annual plans to this job.
 //
 // Side effects on send: the email, users.renewal_reminder_sent_for (claimed
 // BEFORE sending, so a crash mid-run cannot send twice), and a
@@ -98,7 +102,8 @@ const { getDb } = await import('../core/db.ts');
 const { priceIdToSku } = await import('../core/stripe.ts');
 const { isRenewalReminderDue } = await import('../core/renewalReminder.ts');
 const { previewNextInvoice } = await import('../core/stripeInvoicePreview.ts');
-const { inUnpaidFreeFirstPeriod } = await import('../core/subscriberBucket.ts');
+const { awaitingFirstCharge } = await import('../core/freePeriodReminder.ts');
+const { readSubscriptionCharges } = await import('../core/subscriptionPayments.ts');
 
 type Candidate = {
   id: string;
@@ -110,9 +115,7 @@ type Candidate = {
   current_period_end: string | null;
   cancel_at_period_end: number;
   renewal_reminder_sent_for: string | null;
-  // Whether this period is a free first one (see the header).
-  last_paid_subscription_id: string | null;
-  last_paid_invoice_at: string | null;
+  // The subscription that opened free, if one did (see the header).
   free_first_period_subscription_id: string | null;
 };
 
@@ -122,7 +125,7 @@ const candidates = db
   .prepare(
     `SELECT id, email, stripe_customer_id, stripe_subscription_id, stripe_price_id, subscription_status,
             current_period_end, cancel_at_period_end, renewal_reminder_sent_for,
-            last_paid_subscription_id, last_paid_invoice_at, free_first_period_subscription_id
+            free_first_period_subscription_id
        FROM users
       WHERE deleted_at IS NULL
         AND stripe_subscription_id IS NOT NULL
@@ -133,15 +136,6 @@ const candidates = db
   .all() as Candidate[];
 
 const TIER_LABEL = { basic: 'Basic', pro: 'Pro' } as const;
-// The coming charge is the member's first payment: the subscription opened free
-// and nothing has cleared on it since.
-const isFreeFirstPeriod = (user: Candidate) =>
-  inUnpaidFreeFirstPeriod({
-    stripeSubscriptionId: user.stripe_subscription_id,
-    lastPaidSubscriptionId: user.last_paid_subscription_id,
-    lastPaidInvoiceAt: user.last_paid_invoice_at,
-    freeFirstPeriodSubscriptionId: user.free_first_period_subscription_id,
-  });
 const due = candidates
   .map((user) => ({ user, sku: user.stripe_price_id ? priceIdToSku(user.stripe_price_id) : null }))
   .filter(({ user, sku }) =>
@@ -155,11 +149,48 @@ const due = candidates
     }),
   );
 
+// The due members whose coming charge is their first payment (see the header),
+// and whether more than one billing period was free. What has taken money is
+// read from the payment records, not users.last_paid_subscription_id, which a
+// $0 renewal moves too (readSubscriptionCharges in core/subscriptionPayments.ts
+// has the why): the webhook's stripe_invoice_paid audit rows and the daily
+// import into stripe_invoice_history. Read only for subscriptions that opened
+// free.
+const firstPayments = new Map<string, { severalPeriods: boolean }>();
+const invoicePaidRows = db.prepare(`SELECT message FROM audit_events WHERE type = 'stripe_invoice_paid' AND user_id = ?`);
+const importedRows = db.prepare(
+  `SELECT subscription_id, status, amount_paid FROM stripe_invoice_history
+    WHERE user_id = ? AND status = 'paid' AND amount_paid > 0`,
+);
+for (const { user } of due) {
+  if (user.free_first_period_subscription_id !== user.stripe_subscription_id) continue;
+  const charges = readSubscriptionCharges(user.stripe_subscription_id, {
+    invoicePaidMessages: (invoicePaidRows.all(user.id) as Array<{ message: string }>).map((row) => row.message),
+    importedInvoices: (
+      importedRows.all(user.id) as Array<{ subscription_id: string | null; status: string; amount_paid: number }>
+    ).map((row) => ({ subscriptionId: row.subscription_id, status: row.status, amountPaid: Number(row.amount_paid) })),
+  });
+  if (
+    awaitingFirstCharge({
+      stripeSubscriptionId: user.stripe_subscription_id,
+      freeFirstPeriodSubscriptionId: user.free_first_period_subscription_id,
+      chargedOnSubscription: charges.charged,
+    })
+  ) {
+    firstPayments.set(user.id, { severalPeriods: charges.freeRenewal });
+  }
+}
+
 console.log(`Renewal reminders: ${due.length} due of ${candidates.length} active subscription(s).`);
 for (const { user, sku } of due) {
+  const first = firstPayments.get(user.id);
   console.log(
     `  • ${user.email}  ${sku?.tier}/${sku?.cadence}  renews ${user.current_period_end}${
-      isFreeFirstPeriod(user) ? '  (free first period: this is their first payment)' : ''
+      !first
+        ? ''
+        : first.severalPeriods
+          ? '  (free for several periods: this is their first payment)'
+          : '  (free first period: this is their first payment)'
     }`,
   );
 }
@@ -175,19 +206,25 @@ if (process.env.STRIPE_SECRET_KEY) {
   stripe = getStripe();
 }
 
-async function amountFor(user: Candidate): Promise<string | null> {
-  if (!stripe) return null;
+// The coming charge, from Stripe's upcoming-invoice preview: `amountDue` in
+// minor units (null when it could not be read), and the figure the email
+// quotes (null when there is none to quote: $0, or not read).
+async function chargeFor(user: Candidate): Promise<{ amountDue: number | null; formatted: string | null }> {
+  if (!stripe) return { amountDue: null, formatted: null };
   try {
     const preview = await previewNextInvoice(stripe, {
       subscription: user.stripe_subscription_id,
       customer: user.stripe_customer_id,
     });
-    if (typeof preview.amount_due !== 'number' || preview.amount_due <= 0 || !preview.currency) return null;
-    return new Intl.NumberFormat('en-US', { style: 'currency', currency: preview.currency.toUpperCase() }).format(
-      preview.amount_due / 100,
-    );
+    const amountDue = typeof preview.amount_due === 'number' ? preview.amount_due : null;
+    if (amountDue === null || amountDue <= 0 || !preview.currency) return { amountDue, formatted: null };
+    const formatted = new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: preview.currency.toUpperCase(),
+    }).format(amountDue / 100);
+    return { amountDue, formatted };
   } catch {
-    return null;
+    return { amountDue: null, formatted: null };
   }
 }
 
@@ -208,8 +245,21 @@ async function soldWithMoneyBack(user: Candidate): Promise<boolean> {
 
 let sent = 0;
 let failed = 0;
+// First payments that are not coming yet: the next invoice is $0 too.
+let notCharged = 0;
 for (const { user, sku } of due) {
   if (!sku || !user.current_period_end) continue;
+  const first = firstPayments.get(user.id) ?? null;
+  const charge = await chargeFor(user);
+  // A longer free code covers the next period as well, so Stripe's next invoice
+  // is $0 and nothing is charged: no notice, and the latch is left as it was.
+  // The member stays a first payment, and a later run sends the notice before
+  // the period whose invoice is real. (An ordinary renewal is unchanged.)
+  if (first && charge.amountDue !== null && charge.amountDue <= 0) {
+    notCharged += 1;
+    console.log(`  – ${user.email}: the next invoice is $0, so nothing is charged when this period ends; not sent`);
+    continue;
+  }
   // Claim first: a concurrent or repeated run finds the latch set and skips.
   const claim = db
     .prepare(
@@ -223,13 +273,14 @@ for (const { user, sku } of due) {
   if (Number(claim.changes) === 0) continue;
 
   const planLabel = `${TIER_LABEL[sku.tier]} (${sku.cadence})`;
-  const freeFirst = isFreeFirstPeriod(user);
   try {
     await sendRenewalReminderEmail(user.email, {
       planLabel,
       renewalIso: user.current_period_end,
-      amountFormatted: await amountFor(user),
-      freeFirstPeriod: freeFirst ? { cadence: sku.cadence, moneyBack: await soldWithMoneyBack(user) } : null,
+      amountFormatted: charge.formatted,
+      freeFirstPeriod: first
+        ? { cadence: sku.cadence, moneyBack: await soldWithMoneyBack(user), severalPeriods: first.severalPeriods }
+        : null,
     });
     sent += 1;
     db.prepare(
@@ -240,7 +291,11 @@ for (const { user, sku } of due) {
       user.id,
       user.email,
       `Renewal reminder sent for ${planLabel} renewing ${user.current_period_end} (sub ${user.stripe_subscription_id})${
-        freeFirst ? '; first payment after a free first period' : ''
+        !first
+          ? ''
+          : first.severalPeriods
+            ? '; first payment after several free billing periods'
+            : '; first payment after a free first period'
       }`,
       new Date().toISOString(),
     );
@@ -256,5 +311,5 @@ for (const { user, sku } of due) {
   }
 }
 
-console.log(`Done: ${sent} sent, ${failed} failed.`);
+console.log(`Done: ${sent} sent, ${failed} failed${notCharged > 0 ? `, ${notCharged} not sent ($0 next invoice)` : ''}.`);
 process.exit(failed > 0 ? 1 : 0);

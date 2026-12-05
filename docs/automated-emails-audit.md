@@ -291,13 +291,19 @@ auth/transactional emails, TradeWorkz alerts and wall alerts.
   `make trial-reminders PREVIEW_TO=<you> NO_CARD=1`. Runbook:
   `docs/no-card-trial-runbook.md`.
 
-**First-charge reminder after a free first month** — `sendFreePeriodReminderEmail(to, { periodEndIso, cadence?, billing?, moneyBack? })`
-- **Subject:** `Your free month of ZeroGEX ends in 2 days` (`Your free period on ZeroGEX ends in 2 days` when the plan's period is unknown)
+**First-charge reminder after a free first month** — `sendFreePeriodReminderEmail(to, { periodEndIso, cadence?, billing?, moneyBack?, severalPeriods? })`
+- **Subject:** `Your free month of ZeroGEX ends in 2 days` (`Your free period on ZeroGEX ends in 2 days` when the plan's period is unknown, or when more than one month was free)
 - The 48h reminder's twin for a plan paid up front whose first period a discount made
   free (the refer-a-friend free month, or a 100%-off promotion code). Stripe calls
   those subscriptions `active` from the start, so the trial reminder never sees them.
   Sent by the same run of `send-trial-reminders.mts`, in the same window, after the
-  trial reminders. Who is due: `core/freePeriodReminder.ts`.
+  trial reminders. Who is due: `core/freePeriodReminder.ts`: the subscription opened
+  free and nothing on it has taken money since, read from the paid-invoice records
+  (the webhook's `stripe_invoice_paid` audit rows and `stripe_invoice_history`), not
+  from `last_paid_subscription_id`, which a $0 renewal moves too. So a code 100% off
+  for several months keeps the member due through each $0 renewal, and the reminder
+  goes out before the period whose invoice is real, saying "your free period"
+  (`severalPeriods`) instead of "your free month".
 - Names when the free month ends, that the first payment is charged automatically, the
   amount and card from Stripe's upcoming invoice (neutral wording for Link or a
   wallet), what the bank statement shows, that there is nothing to do to keep it, and
@@ -307,10 +313,10 @@ auth/transactional emails, TradeWorkz alerts and wall alerts.
   first month the guarantee runs from the first real charge, and the welcome email
   could give no date for it.
 - Monthly plans only, plus any price the app cannot place: on a quarterly or annual
-  plan the first charge after a free period is also its first renewal, and the
-  renewal reminder already gives 7 or 30 days' notice of it, worded as a first
-  payment. Skipped while paused or set to cancel, and, unmarked, when Stripe shows a
-  $0 next invoice.
+  plan the first charge after a free period is also a renewal, and the renewal
+  reminder already gives 7 or 30 days' notice of it, worded as a first payment.
+  Skipped while paused or set to cancel, and, unmarked, when Stripe shows a $0 next
+  invoice (a later run in a later period reminds them).
 - A billing notice: sends regardless of the marketing opt-out, like the trial
   reminder. Latch: `free_period_reminder_sent_for`. Preview:
   `make trial-reminders PREVIEW_TO=<you> FREE_PERIOD=1`. Locked down in
@@ -433,15 +439,20 @@ auth/transactional emails, TradeWorkz alerts and wall alerts.
   upcoming-invoice preview (every discount applied). When that read fails it says "at
   your plan's current rate" rather than guess a figure. Cancel instructions are plain,
   with no retention pitch. No FOH footer.
-- **After a free first quarter or year** (a 100%-off promotion code; nothing paid on
-  the subscription yet, `inUnpaidFreeFirstPeriod`), the same notice is worded as the
-  first payment it is: subject `Your free {year|quarter} of ZeroGEX ends on {date}`,
+- **After a free first quarter or year** (a 100%-off promotion code; nothing on the
+  subscription has taken money yet, however many $0 renewals a longer code gave it,
+  `awaitingFirstCharge` in `core/freePeriodReminder.ts`), the same notice is worded as
+  the first payment it is: subject `Your free {year|quarter} of ZeroGEX ends on {date}`
+  (`Your free period of ZeroGEX ends on {date}` when more than one period was free),
   "your first payment, {amount}, will be charged automatically then", cancel before
   then "and you won't be charged", and access lasts "until your free year ends". No
   "renews", no "the period you've already paid for". When the subscription was sold
   under the guarantee (`money_back=1`, read live from Stripe) it adds the 7-day
-  money-back paragraph, word for word the 48h free-month reminder's. The audit row
-  ends `; first payment after a free first period`. Preview:
+  money-back paragraph, word for word the 48h free-month reminder's. When that
+  member's next invoice is $0 too, nothing is sent and the latch is left alone, so
+  the notice goes out before the period whose invoice is real. The audit row ends
+  `; first payment after a free first period` (or `; first payment after several
+  free billing periods`). Preview:
   `make renewal-reminders PREVIEW_TO=<you> FREE_PERIOD=1`. Locked down in
   `tests/renewalReminder.test.ts` and `tests/renewalReminderJob.test.ts`.
 

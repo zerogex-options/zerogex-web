@@ -256,3 +256,66 @@ export function acceptsSubscriptionPaymentStamp(input: {
   // their new subscription, which is exactly what has to move the pointer.
   return currentSubscriptionId === invoiceSubscriptionId;
 }
+
+/**
+ * Whether money has actually been taken on ONE subscription, and whether a
+ * renewal on it was free too: what the reminders sent before a first real
+ * charge need (core/freePeriodReminder.ts, scripts/send-trial-reminders.mts,
+ * scripts/send-renewal-reminders.mts).
+ *
+ * users.last_paid_subscription_id cannot answer this. The webhook moves it
+ * (stampSubscriptionPayment, gated by acceptsSubscriptionPaymentStamp above) for
+ * every paid invoice but a $0 opening one, $0 renewals included: a conversion
+ * paid with banked referral credit still converts the member, and that is the
+ * question it exists for. But a promotion code that is 100% off for several
+ * months settles each renewal inside it at $0 too, and the member has still
+ * paid nothing; reading the pointer, the reminders lost them at the first of
+ * those renewals and said nothing before the real charge.
+ *
+ * So this reads the two records of paid invoices themselves:
+ *   - `invoicePaidMessages`: the member's `stripe_invoice_paid` audit rows,
+ *     written by the webhook for every paid subscription invoice
+ *     ("Invoice in_… paid for sub sub_… amount=N billing_reason=…"), any
+ *     subscription (filtered here);
+ *   - `importedInvoices`: the member's rows in stripe_invoice_history, Stripe's
+ *     own list imported daily (scripts/backfill-stripe-invoices.mts), which
+ *     keeps only invoices that took money.
+ * Either one showing more than $0 paid on the subscription is enough. An
+ * amount that does not parse counts as money: wrongly treating a paying
+ * member's next charge as their first would tell them their free period is
+ * ending when it ended long ago, the worse of the two mistakes.
+ */
+export type SubscriptionCharges = {
+  // A paid invoice on the subscription took more than $0.
+  charged: boolean;
+  // A paid $0 RENEWAL (billing_reason=subscription_cycle) on it: whatever made
+  // its first period free covered a later one too, so the free time ran longer
+  // than one billing period.
+  freeRenewal: boolean;
+};
+
+export function readSubscriptionCharges(
+  subscriptionId: string,
+  records: {
+    invoicePaidMessages: ReadonlyArray<string>;
+    importedInvoices: ReadonlyArray<{ subscriptionId: string | null; status: string; amountPaid: number }>;
+  },
+): SubscriptionCharges {
+  let charged = false;
+  let freeRenewal = false;
+  // Anchored on the writer's own phrase, and on the space after the id, so one
+  // id that is a prefix of another cannot match it.
+  const marker = `paid for sub ${subscriptionId} `;
+  for (const message of records.invoicePaidMessages) {
+    if (!message.includes(marker)) continue;
+    const amount = message.match(/\bamount=(\d+)\b/)?.[1];
+    if (amount == null || Number(amount) > 0) charged = true;
+    else if (/\bbilling_reason=subscription_cycle\b/.test(message)) freeRenewal = true;
+  }
+  for (const invoice of records.importedInvoices) {
+    if (invoice.subscriptionId === subscriptionId && invoice.status === 'paid' && invoice.amountPaid > 0) {
+      charged = true;
+    }
+  }
+  return { charged, freeRenewal };
+}

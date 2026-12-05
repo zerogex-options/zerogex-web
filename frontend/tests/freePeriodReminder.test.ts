@@ -2,12 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildFreePeriodReminderEmail } from '../core/mailer.ts';
 import {
+  awaitingFirstCharge,
   freePeriodReminderSkip,
   isFreePeriodReminderDue,
   renewalReminderCovers,
   type FreePeriodReminderInput,
 } from '../core/freePeriodReminder.ts';
 import { isRenewalReminderDue } from '../core/renewalReminder.ts';
+import { inUnpaidFreeFirstPeriod } from '../core/subscriberBucket.ts';
+import { readSubscriptionCharges } from '../core/subscriptionPayments.ts';
 
 // The notice before the first real charge after a FREE first period: a plan
 // paid up front whose first period a discount covered (the refer-a-friend
@@ -33,9 +36,8 @@ function freeMonth(overrides: Partial<FreePeriodReminderInput> = {}): FreePeriod
     cancelAtPeriodEnd: false,
     pausedUntil: null,
     stripeSubscriptionId: 'sub_free',
-    lastPaidSubscriptionId: null,
-    lastPaidInvoiceAt: null,
     freeFirstPeriodSubscriptionId: 'sub_free',
+    chargedOnSubscription: false,
     cadence: 'monthly',
     periodEndIso: iso(NOW + 48 * HOUR),
     sentForSubscriptionId: null,
@@ -56,7 +58,7 @@ test('a monthly member whose free first period ends in the window is due', () =>
   assert.equal(freePeriodReminderSkip(freeMonth({ tier: 'starter' })), null);
 });
 
-test('only a free first period with nothing paid on it yet', () => {
+test('only a subscription that opened free, with no money taken on it yet', () => {
   // A trial is the trial reminder's.
   assert.equal(freePeriodReminderSkip(freeMonth({ subscriptionStatus: 'trialing' })), 'not_free_period');
   // An ordinary paid start never opened free.
@@ -64,10 +66,7 @@ test('only a free first period with nothing paid on it yet', () => {
   // The free period belonged to an earlier subscription; this one is paid.
   assert.equal(freePeriodReminderSkip(freeMonth({ freeFirstPeriodSubscriptionId: 'sub_old' })), 'not_free_period');
   // The first real charge has already cleared on this subscription.
-  assert.equal(
-    freePeriodReminderSkip(freeMonth({ lastPaidSubscriptionId: 'sub_free', lastPaidInvoiceAt: iso(NOW - HOUR) })),
-    'not_free_period',
-  );
+  assert.equal(freePeriodReminderSkip(freeMonth({ chargedOnSubscription: true })), 'already_charged');
   // Past due, canceled, or no subscription at all.
   assert.equal(freePeriodReminderSkip(freeMonth({ subscriptionStatus: 'past_due' })), 'not_free_period');
   assert.equal(freePeriodReminderSkip(freeMonth({ subscriptionStatus: 'canceled' })), 'not_free_period');
@@ -77,10 +76,69 @@ test('only a free first period with nothing paid on it yet', () => {
 test('a payment recorded on an earlier subscription does not count against this one', () => {
   // A returning member keeps the record of their previous subscription's
   // payment; it says nothing about the free one they are on now.
+  const charges = readSubscriptionCharges('sub_free', {
+    invoicePaidMessages: [
+      'Invoice in_old paid for sub sub_old amount=5900 billing_reason=subscription_cycle period_end=1 price=price_pro',
+      'Invoice in_open paid for sub sub_free amount=0 billing_reason=subscription_create period_end=2 price=price_pro',
+    ],
+    importedInvoices: [{ subscriptionId: 'sub_old', status: 'paid', amountPaid: 5900 }],
+  });
+  assert.equal(freePeriodReminderSkip(freeMonth({ chargedOnSubscription: charges.charged })), null);
+});
+
+test('a code free for several months keeps the member due through its $0 renewals', () => {
+  // Three free months: the opening invoice and two renewals, all $0. The admin
+  // headcount's pointer (last_paid_subscription_id) moved at the first $0
+  // renewal, so by its rule this member left the free period two months before
+  // the first real charge, and the reminder used to drop them right there.
+  const records = {
+    invoicePaidMessages: [
+      'Invoice in_1 paid for sub sub_free amount=0 billing_reason=subscription_create period_end=1 price=price_pro',
+      'Invoice in_2 paid for sub sub_free amount=0 billing_reason=subscription_cycle period_end=2 price=price_pro',
+      'Invoice in_3 paid for sub sub_free amount=0 billing_reason=subscription_cycle period_end=3 price=price_pro',
+    ],
+    importedInvoices: [],
+  };
   assert.equal(
-    freePeriodReminderSkip(freeMonth({ lastPaidSubscriptionId: 'sub_old', lastPaidInvoiceAt: iso(NOW - 90 * 24 * HOUR) })),
-    null,
+    inUnpaidFreeFirstPeriod({
+      stripeSubscriptionId: 'sub_free',
+      freeFirstPeriodSubscriptionId: 'sub_free',
+      lastPaidSubscriptionId: 'sub_free',
+      lastPaidInvoiceAt: iso(NOW - 30 * 24 * HOUR),
+    }),
+    false,
+    "the headcount's rule, which counts a $0 renewal as paid",
   );
+  const charges = readSubscriptionCharges('sub_free', records);
+  assert.deepEqual(charges, { charged: false, freeRenewal: true });
+  assert.equal(
+    awaitingFirstCharge({
+      stripeSubscriptionId: 'sub_free',
+      freeFirstPeriodSubscriptionId: 'sub_free',
+      chargedOnSubscription: charges.charged,
+    }),
+    true,
+  );
+  assert.equal(freePeriodReminderSkip(freeMonth({ chargedOnSubscription: charges.charged })), null);
+
+  // Once the first real charge clears, never again.
+  const paid = readSubscriptionCharges('sub_free', {
+    ...records,
+    invoicePaidMessages: [
+      ...records.invoicePaidMessages,
+      'Invoice in_4 paid for sub sub_free amount=5900 billing_reason=subscription_cycle period_end=4 price=price_pro',
+    ],
+  });
+  assert.equal(freePeriodReminderSkip(freeMonth({ chargedOnSubscription: paid.charged })), 'already_charged');
+});
+
+test('awaitingFirstCharge: opened free and nothing taken since, on the subscription they are on', () => {
+  const base = { stripeSubscriptionId: 'sub_free', freeFirstPeriodSubscriptionId: 'sub_free', chargedOnSubscription: false };
+  assert.equal(awaitingFirstCharge(base), true);
+  assert.equal(awaitingFirstCharge({ ...base, chargedOnSubscription: true }), false);
+  assert.equal(awaitingFirstCharge({ ...base, freeFirstPeriodSubscriptionId: 'sub_old' }), false);
+  assert.equal(awaitingFirstCharge({ ...base, freeFirstPeriodSubscriptionId: null }), false);
+  assert.equal(awaitingFirstCharge({ ...base, stripeSubscriptionId: null }), false);
 });
 
 test('nothing is charged while paused or set to cancel, so no notice', () => {
@@ -153,6 +211,22 @@ test('the subject names the free period, not a trial', () => {
   assert.equal(buildFreePeriodReminderEmail({ periodEndIso: END_EDT, cadence: 'monthly' }).subject, 'Your free month of ZeroGEX ends in 2 days');
   assert.equal(buildFreePeriodReminderEmail({ periodEndIso: END_EDT, cadence: 'annual' }).subject, 'Your free year of ZeroGEX ends in 2 days');
   assert.equal(buildFreePeriodReminderEmail({ periodEndIso: END_EDT }).subject, 'Your free period on ZeroGEX ends in 2 days');
+});
+
+test('after several free months it speaks of the free period, not "your free month"', () => {
+  const several = buildFreePeriodReminderEmail({ periodEndIso: END_EDT, cadence: 'monthly', billing: CARD, severalPeriods: true });
+  assert.equal(several.subject, 'Your free period on ZeroGEX ends in 2 days');
+  assert.match(several.text, /the free period on your ZeroGEX subscription ends on September 14, 2026 at 6:03 AM EDT\./);
+  assert.doesNotMatch(several.text, /free month/);
+  // Everything else is the same notice: the first payment, the amount, the cancel route.
+  assert.match(several.text, /Your first payment will be charged automatically then, unless you cancel before that\./);
+  assert.match(several.text, /begin at \$59\.00\/month using your Visa card ending in 4242\./);
+  assert.match(several.text, /and you won't be charged\./);
+  // Off or omitted, one free month is still named as one.
+  for (const severalPeriods of [false, undefined]) {
+    const one = buildFreePeriodReminderEmail({ periodEndIso: END_EDT, cadence: 'monthly', billing: CARD, severalPeriods });
+    assert.equal(one.subject, 'Your free month of ZeroGEX ends in 2 days');
+  }
 });
 
 test('it names the exact time the charge runs, in ET, DST-correct, and cancel names the same instant', () => {
