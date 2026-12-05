@@ -70,7 +70,12 @@
 // offer. Members whose next invoice Stripe shows as $0 are skipped unmarked:
 // nothing will be charged yet. A code that is 100% off for several months
 // keeps a member in the group through each $0 renewal, so they are reminded
-// before the period whose invoice is real.
+// before the period whose invoice is real. When Stripe cannot be read, that $0
+// invoice looks like a real charge, so the reminder waits for the timer's next
+// run while that run still reaches the charge. On the last run that does, it
+// goes out without the amount and without the latch (a later free period end
+// must not use up the reminder before the real charge), once per period end,
+// and the run exits non-zero so someone looks at Stripe.
 //
 // Why here rather than a job of its own: same window, same timer, same Stripe
 // lookups (the exact charge, the Link/wallet handling, the statement
@@ -238,6 +243,9 @@ Eligibility (free period, core/freePeriodReminder.ts):
   - current_period_end in the same window
   - free_period_reminder_sent_for is not this subscription (latch)
   - skipped, unmarked, if Stripe shows a $0 next invoice
+  - if Stripe cannot be read: left for the next run while it still reaches the
+    charge; on the last run, sent without the amount, unlatched (once per
+    period end), and the run exits non-zero
 
 Options:
       --dry-run             Print eligible users; no email, no DB writes.
@@ -798,6 +806,39 @@ function readTrialedFor(rows: FreePeriodRow[]): Set<string> {
 const trialedOf = (row: FreePeriodRow): boolean =>
   row.stripe_subscription_id != null && trialedSubscriptions.has(row.stripe_subscription_id);
 
+// The period ends each member's subscription has had a free-period reminder
+// for, from the audit rows the send loop writes (subscription= and
+// current_period_end= in each). A reminder sent without Stripe confirming the
+// charge sets no latch, and this keeps it to one per period end
+// (remindedPeriodEnds in core/freePeriodReminder.ts). Read wherever the charges
+// are, for the same members, and a failed read throws like theirs.
+let remindedPeriodEnds: ReadonlyMap<string, string[]> = new Map();
+
+function readRemindedFor(rows: FreePeriodRow[]): Map<string, string[]> {
+  const reminded = new Map<string, string[]>();
+  const ids = [...new Set(rows.map((row) => row.id))];
+  if (ids.length === 0) return reminded;
+  const idList = ids.map((id) => `'${escapeSqlLiteral(id)}'`).join(', ');
+  const sentRows = querySqlite<{ user_id: string; message: string }>(
+    dbPath,
+    `SELECT user_id, message FROM audit_events
+      WHERE type = 'free_period_reminder_email_sent' AND user_id IN (${idList});`,
+  );
+  for (const row of rows) {
+    const periodEnds: string[] = [];
+    for (const sent of sentRows) {
+      if (sent.user_id !== row.id) continue;
+      if (sent.message.match(/\bsubscription=([^;\s]+)/)?.[1] !== row.stripe_subscription_id) continue;
+      const periodEnd = sent.message.match(/\bcurrent_period_end=([^;\s]+)/)?.[1];
+      if (periodEnd) periodEnds.push(periodEnd);
+    }
+    reminded.set(row.id, periodEnds);
+  }
+  return reminded;
+}
+
+const remindedOf = (row: FreePeriodRow): string[] => remindedPeriodEnds.get(row.id) ?? [];
+
 // Whether the member's subscription opened free (openedOnFreePeriod in
 // core/freePeriodReminder.ts). Any other in this group had its free time after
 // a trial: the first bill after it was $0.
@@ -834,6 +875,7 @@ function freePeriodSkipFor(
     cadence: cadenceOfPrice(row.stripe_price_id),
     periodEndIso: row.current_period_end,
     sentForSubscriptionId: row.free_period_reminder_sent_for,
+    remindedPeriodEnds: remindedOf(row),
     windowStartIso: window.startIso,
     windowEndIso: window.endIso,
   });
@@ -861,6 +903,23 @@ const highIso = new Date(targetMs + halfWindowMs).toISOString();
 // The same two bounds as hours before the charge (51 and 36 by default).
 const windowOpensHours = (Date.parse(highIso) - nowMs) / 3600_000;
 const windowClosesHours = (Date.parse(lowIso) - nowMs) / 3600_000;
+
+// When the timer runs this job next: every 6 hours (OnCalendar=00/6:15 in
+// deploy/systemd/zerogex-web-trial-reminders.timer), each run held back up to 5
+// minutes at random (RandomizedDelaySec), so at most 6h05m after this one; the
+// rest of the margin covers a slow start. It runs with the default window, so
+// it reaches a charge no closer than TIMER_WINDOW_CLOSES_HOURS (36) away.
+const NEXT_TIMER_RUN_WITHIN_MS = 6 * 3600_000 + 15 * 60_000;
+const TIMER_WINDOW_CLOSES_HOURS = TARGET_HOURS - DEFAULT_WINDOW_HOURS / 2 - CATCH_UP_HOURS;
+
+// Whether the timer's next run will still find this period end inside its
+// window, so a free-period reminder whose charge Stripe could not confirm now
+// can wait for that run to try again.
+function laterRunReaches(periodEndIso: string): boolean {
+  const periodEndMs = Date.parse(periodEndIso);
+  if (!Number.isFinite(periodEndMs)) return false;
+  return periodEndMs >= nowMs + NEXT_TIMER_RUN_WITHIN_MS + TIMER_WINDOW_CLOSES_HOURS * 3600_000;
+}
 
 // For --render: what a timer run now would do with this member, the verdict
 // the send loop reaches (this window and the latch), and when the charge is
@@ -926,8 +985,15 @@ async function renderFreePeriodReminder(row: FreePeriodRow, charges: Subscriptio
     }`,
   );
   console.log(`Timer sends:   ${freePeriodTimerVerdict(row, charges)}`);
+  const remindedThisPeriodEnd = remindedOf(row).some((iso) => Date.parse(iso) === Date.parse(row.current_period_end));
   console.log(
-    `Already sent:  ${row.free_period_reminder_sent_for === row.stripe_subscription_id ? 'yes, for this subscription' : 'no'}`,
+    `Already sent:  ${
+      row.free_period_reminder_sent_for === row.stripe_subscription_id
+        ? 'yes, for this subscription'
+        : remindedThisPeriodEnd
+          ? 'yes, before this period end, without the amount (Stripe could not confirm the charge)'
+          : 'no'
+    }`,
   );
   console.log(
     `Next invoice:  ${
@@ -971,6 +1037,7 @@ if (cliArgs.render) {
     if (freeRow?.current_period_end && freeRow.subscription_status === 'active') {
       const charges = readChargesFor([freeRow]).get(freeRow.id) ?? NOTHING_CHARGED;
       trialedSubscriptions = readTrialedFor([freeRow]);
+      remindedPeriodEnds = readRemindedFor([freeRow]);
       if (awaitingFirstCharge(freeTimeOf(freeRow, charges))) await renderFreePeriodReminder(freeRow, charges);
     }
   }
@@ -1227,9 +1294,10 @@ if (priceLookupError) {
         (row) =>
           openedFree(row) || awaitingFirstCharge(freeTimeOf(row, freePeriodCharges.get(row.id) ?? NOTHING_CHARGED)),
       );
+      remindedPeriodEnds = readRemindedFor(freePeriodRows);
     } catch (err) {
       freePeriodRows = [];
-      freePeriodNotChecked = `the payment records could not be read (${err instanceof Error ? err.message : 'unknown error'})`;
+      freePeriodNotChecked = `the payment or reminder records could not be read (${err instanceof Error ? err.message : 'unknown error'})`;
       freePeriodBroken = true;
     }
   }
@@ -1324,14 +1392,16 @@ if (!cliArgs.yes) {
 }
 
 // Best-effort Stripe enrichment for the charge/card line. Stripe is optional
-// plumbing here: when the key is unset we warn once and send every reminder
-// without that line rather than blocking the whole run — the cancel-in-time
-// nudge matters more than the line. A per-user lookup failure is handled the
-// same way inside the loop.
+// plumbing here: when the key is unset we warn once and send every trial
+// reminder without that line rather than blocking the whole run — the
+// cancel-in-time nudge matters more than the line. A per-user lookup failure is
+// handled the same way inside the trial loop. The free-period loop needs Stripe
+// to know a charge is coming at all, so it waits for a run that can read it
+// (see there).
 const stripe: Stripe | null = STRIPE_SECRET_KEY ? new Stripe(STRIPE_SECRET_KEY) : null;
 if (!stripe) {
   console.warn(
-    '\nWarning: STRIPE_SECRET_KEY is not set — reminders will send WITHOUT the exact charge/card line.',
+    '\nWarning: STRIPE_SECRET_KEY is not set — trial reminders will send WITHOUT the exact charge/card line, and free-period reminders wait for a run that can read Stripe.',
   );
 }
 
@@ -1428,6 +1498,12 @@ let freeFailed = 0;
 // latch. The member stays in the group, and a later run reminds them before
 // the period whose invoice is real.
 let freeNothingDue = 0;
+// Stripe could not say what this period end charges, and the timer's next run
+// still reaches it: nothing sent, nothing marked, and that run tries again.
+let freeWaiting = 0;
+// Sent on the last run before the charge without Stripe confirming it: no
+// amount, no latch. Named at the end, and the run exits non-zero.
+const freeUnconfirmed: string[] = [];
 const freeUnrecorded: Array<{ id: string; email: string; subscriptionId: string }> = [];
 
 for (const row of freeDue) {
@@ -1435,18 +1511,16 @@ for (const row of freeDue) {
   const subscriptionId = row.stripe_subscription_id ?? '';
   try {
     // The amount, the payment method and whether the guarantee applies, read
-    // live. Non-fatal like the trial loop: a Stripe hiccup sends the reminder
-    // without the amount (and without the guarantee paragraph, which is only
-    // stated when Stripe confirms it).
+    // live. `unread` says why Stripe could not tell what this period end
+    // charges, or is null once it has.
     let next: NextCharge | null = null;
+    let unread: string | null = stripe ? null : 'STRIPE_SECRET_KEY is not set';
     if (stripe) {
       try {
         next = await lookUpNextCharge(stripe, row.stripe_customer_id, subscriptionId);
+        if (next.amountDue === null) unread = 'the next-invoice preview gave no amount';
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'unknown error';
-        console.warn(
-          `  WARN ${row.email}: could not resolve Stripe billing details (${message}); sending without the charge/card line.`,
-        );
+        unread = err instanceof Error ? err.message : 'unknown error';
       }
     }
     if (next && next.amountDue !== null && next.amountDue <= 0) {
@@ -1454,6 +1528,28 @@ for (const row of freeDue) {
       console.log(`  SKIP ${row.email}: the next invoice is $0, so nothing is charged when this period ends`);
       continue;
     }
+
+    // Without Stripe, a $0 next invoice (a code 100% off for several months)
+    // looks like the first real charge. Sent then, the reminder would announce
+    // a charge a period early, and its latch would hold back the one before
+    // the real charge. So it waits while the timer's next run still reaches
+    // this period end and can ask Stripe again. On the last run that does, it
+    // goes out without the amount, so the charge never comes unannounced, but
+    // sets no latch: if this period end turns out free, the reminder before the
+    // real charge still goes out. Its audit row keeps it to one per period end.
+    if (unread !== null) {
+      if (laterRunReaches(row.current_period_end)) {
+        freeWaiting++;
+        console.warn(
+          `  WAIT ${row.email}: could not read the next charge from Stripe (${unread}); the next run tries again before the charge.`,
+        );
+        continue;
+      }
+      console.warn(
+        `  WARN ${row.email}: could not read the next charge from Stripe (${unread}); no later run reaches this charge, so sending without the charge/card line, unlatched.`,
+      );
+    }
+    const latch = unread === null;
 
     const severalPeriods = severalFreePeriods(freeTimeOf(row, chargesOf(row)));
     await sendFreePeriodReminderEmail(row.email, {
@@ -1466,7 +1562,8 @@ for (const row of freeDue) {
 
     // Delivered. The latch (users.free_period_reminder_sent_for, the
     // subscription it went out for) and the audit row go in one transaction,
-    // as for the trial reminder.
+    // as for the trial reminder; sent without the charge, the audit row alone.
+    if (!latch) freeUnconfirmed.push(row.email);
     const nowIso = new Date().toISOString();
     const auditId = `audit_${crypto.randomBytes(12).toString('hex')}`;
     const note = [
@@ -1477,17 +1574,19 @@ for (const row of freeDue) {
       openedFree(row) ? null : 'free after the trial',
       severalPeriods ? 'several periods free' : null,
       next?.moneyBack ? 'money-back guarantee stated' : null,
+      latch ? null : 'not latched: Stripe could not confirm the charge',
     ]
       .filter(Boolean)
       .join('; ');
+    const setLatch = `UPDATE users
+         SET free_period_reminder_sent_for = '${escapeSqlLiteral(subscriptionId)}',
+             updated_at = '${escapeSqlLiteral(nowIso)}'
+         WHERE id = '${escapeSqlLiteral(row.id)}';`;
     try {
       execSqlite(
         dbPath,
         `BEGIN IMMEDIATE;
-         UPDATE users
-         SET free_period_reminder_sent_for = '${escapeSqlLiteral(subscriptionId)}',
-             updated_at = '${escapeSqlLiteral(nowIso)}'
-         WHERE id = '${escapeSqlLiteral(row.id)}';
+         ${latch ? setLatch : ''}
          INSERT INTO audit_events (id, type, user_id, actor_user_id, email, ip, message, created_at)
          VALUES (
            '${escapeSqlLiteral(auditId)}',
@@ -1504,8 +1603,15 @@ for (const row of freeDue) {
       freeSent++;
     } catch (err) {
       const message = err instanceof Error ? err.message : 'unknown error';
-      console.error(`  UNRECORDED ${row.email}: delivered, but not marked as sent: ${message}`);
-      freeUnrecorded.push({ id: row.id, email: row.email, subscriptionId });
+      if (latch) {
+        console.error(`  UNRECORDED ${row.email}: delivered, but not marked as sent: ${message}`);
+        freeUnrecorded.push({ id: row.id, email: row.email, subscriptionId });
+      } else {
+        // No latch to set by hand: it is left unset on purpose. Without the
+        // audit row, a run before this charge may send it once more.
+        console.error(`  UNRECORDED ${row.email}: delivered without the charge, but its audit row was not written: ${message}`);
+        freeSent++;
+      }
     }
   } catch (err) {
     // Not delivered: nothing to record, and the next tick tries them again.
@@ -1520,8 +1626,19 @@ const freePeriodSent = freeSent + freeUnrecorded.length;
 console.log(`\nDone. ${trialSent + freePeriodSent} sent, ${failCount + freeFailed} failed.`);
 if (freeDue.length > 0) {
   console.log(`  Trial reminders:        ${trialSent} sent, ${failCount} failed`);
+  const freeNotSent = [
+    freeNothingDue > 0 ? `${freeNothingDue} not sent ($0 next invoice)` : null,
+    freeWaiting > 0 ? `${freeWaiting} waiting (Stripe could not be read; the next run tries again)` : null,
+  ].filter(Boolean);
   console.log(
-    `  Free-period reminders:  ${freePeriodSent} sent, ${freeFailed} failed${freeNothingDue > 0 ? `, ${freeNothingDue} not sent ($0 next invoice)` : ''}`,
+    `  Free-period reminders:  ${freePeriodSent} sent, ${freeFailed} failed${freeNotSent.map((n) => `, ${n}`).join('')}`,
+  );
+}
+if (freeUnconfirmed.length > 0) {
+  console.error(
+    `\n${freeUnconfirmed.length} free-period reminder(s) went out WITHOUT the charge, because Stripe could not be read on the last run before it: ${freeUnconfirmed.join(', ')}.` +
+      ' Not latched, so if that period end turns out free, the reminder before the real charge still goes out.' +
+      ' Check STRIPE_SECRET_KEY and that this server can reach Stripe.',
   );
 }
 if (unrecorded.length + freeUnrecorded.length > 0) {
@@ -1543,5 +1660,12 @@ if (freePeriodBroken) {
   console.error(`\nThe free-period group was not checked: ${freePeriodNotChecked}`);
 }
 process.exit(
-  failCount > 0 || unrecorded.length > 0 || freeFailed > 0 || freeUnrecorded.length > 0 || freePeriodBroken ? 1 : 0,
+  failCount > 0 ||
+    unrecorded.length > 0 ||
+    freeFailed > 0 ||
+    freeUnrecorded.length > 0 ||
+    freeUnconfirmed.length > 0 ||
+    freePeriodBroken
+    ? 1
+    : 0,
 );

@@ -96,7 +96,31 @@ const cases: Case[] = [
     script: 'send-trial-reminders.mts',
     name: 'send-trial-reminders.mts (free first period)',
     args: ['--yes'],
-    opts: { env: { STRIPE_PRICE_PRO_MONTHLY: 'price_pro_monthly' } },
+    // Stripe confirms the $59 charge: one it cannot confirm waits for a later
+    // run, and on the last run is sent without the latch.
+    opts: {
+      env: { STRIPE_PRICE_PRO_MONTHLY: 'price_pro_monthly', STRIPE_SECRET_KEY: 'sk_test_busy_db' },
+      routes: {
+        'GET api.stripe.com/v1/subscriptions/sub_free': {
+          id: 'sub_free',
+          object: 'subscription',
+          status: 'active',
+          metadata: {},
+          items: {
+            object: 'list',
+            data: [
+              {
+                id: 'si_free',
+                object: 'subscription_item',
+                price: { id: 'price_pro_monthly', object: 'price', unit_amount: 5900, currency: 'usd', recurring: { interval: 'month' } },
+              },
+            ],
+          },
+          default_payment_method: { id: 'pm_free', object: 'payment_method', card: { brand: 'visa', last4: '4242' } },
+        },
+        'POST api.stripe.com/v1/invoices/create_preview': { object: 'invoice', amount_due: 5900, currency: 'usd' },
+      },
+    },
     seed: (f) =>
       member(f, 'free-month@example.com', {
         tier: 'pro',

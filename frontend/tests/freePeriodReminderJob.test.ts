@@ -389,16 +389,94 @@ test('a $0 next invoice charges nothing, so nothing is sent and nothing is marke
   assert.equal(auditCount(f, 'free_period_reminder_email_sent', id), 0);
 });
 
-test('without Stripe the reminder still goes out, naming no figure and claiming no guarantee', { skip: sqlite3Missing }, (t) => {
-  const f = fixture(t, 'no-stripe');
-  const id = freeMonthMember(f, 'free-month@example.com');
+// Stripe failing: the key is set, but every call is refused (the stub answers
+// an unknown route with Stripe's 404).
+const STRIPE_DOWN: RunOptions = { env: { ...PRICES, STRIPE_SECRET_KEY: 'sk_test_free_period' }, routes: {} };
 
-  const result = run(f, 'send-trial-reminders.mts', ['--yes'], { env: PRICES });
-  assert.equal(result.status, 0, result.stderr + result.stdout);
+test('Stripe unreadable while the next run still reaches the charge: nothing sent or marked, and that run asks again', { skip: sqlite3Missing }, (t) => {
+  // A code 100% off for several months, a month in: the next invoice may well
+  // be $0 too, which only Stripe can say. Sent now, a reminder would announce
+  // a charge that is not coming, and its latch would hold back the one before
+  // the real charge.
+  const f = fixture(t, 'stripe-down-wait');
+  const id = freeMonthMember(f, 'free-month@example.com');
+  audit(f, id, 'stripe_invoice_paid', at(-2 * DAY), `${invoicePaid('in_m2', 'sub_free', 0, 'subscription_cycle')} total=0`);
+
+  for (const [label, options] of [
+    ['Stripe refusing every call', STRIPE_DOWN],
+    ['no Stripe key', { env: PRICES }],
+  ] as const) {
+    const result = run(f, 'send-trial-reminders.mts', ['--yes'], options);
+    assert.equal(result.status, 0, `${label}: waiting is not a failure\n${result.stderr}${result.stdout}`);
+    assert.match(
+      result.stderr,
+      /WAIT free-month@example\.com: could not read the next charge from Stripe \(.+\); the next run tries again before the charge\./,
+      label,
+    );
+    assert.match(result.stdout, /Free-period reminders: +0 sent, 0 failed, 1 waiting/, label);
+  }
+  assert.deepEqual(sentTo(f), []);
+  assert.equal(column(f, id, 'free_period_reminder_sent_for'), null);
+  assert.equal(auditCount(f, 'free_period_reminder_email_sent', id), 0);
+
+  // The next run reads Stripe: this month is free too, so nothing is due yet.
+  const next = run(f, 'send-trial-reminders.mts', ['--yes'], stripeAnswers({ amountDue: 0 }));
+  assert.equal(next.status, 0, next.stderr + next.stdout);
+  assert.match(next.stdout, /SKIP free-month@example\.com: the next invoice is \$0/);
+  assert.deepEqual(sentTo(f), []);
+  assert.equal(column(f, id, 'free_period_reminder_sent_for'), null);
+});
+
+test('Stripe still unreadable on the last run before the charge: sent without the amount, unlatched, once, and the run alerts', { skip: sqlite3Missing }, (t) => {
+  const f = fixture(t, 'stripe-down-last-run');
+  // 40 hours out: inside this window, but the timer's next run, about six
+  // hours on, finds it under 36 hours away, past its window.
+  const id = freeMonthMember(f, 'free-month@example.com', { current_period_end: at(40 * HOUR) });
+
+  const first = run(f, 'send-trial-reminders.mts', ['--yes'], STRIPE_DOWN);
+  assert.equal(first.status, 1, 'non-zero, so the failure alert reaches someone\n' + first.stderr + first.stdout);
+  assert.match(
+    first.stderr,
+    /WARN free-month@example\.com: could not read the next charge from Stripe \(.+\); no later run reaches this charge, so sending without the charge\/card line, unlatched\./,
+  );
+  assert.match(first.stderr, /1 free-period reminder\(s\) went out WITHOUT the charge.*free-month@example\.com/);
+  assert.match(first.stderr, /Check STRIPE_SECRET_KEY/);
+  assert.deepEqual(sentTo(f), ['free-month@example.com']);
   const email = emailTo(f, 'free-month@example.com');
   assert.match(email.text, /charged at your plan's current rate to the payment method on file/);
   assert.doesNotMatch(email.text, /\$\d|money-back/);
-  assert.equal(column(f, id, 'free_period_reminder_sent_for'), 'sub_free');
+  // No latch: if this period end turns out free, the reminder before the real
+  // charge must still go out. The audit row says why, and for which period end.
+  assert.equal(column(f, id, 'free_period_reminder_sent_for'), null);
+  const auditRow = f.db
+    .prepare("SELECT message FROM audit_events WHERE type = 'free_period_reminder_email_sent' AND user_id = ?")
+    .get(id) as { message: string };
+  assert.match(auditRow.message, /subscription=sub_free; current_period_end=\S+; charge not read;/);
+  assert.match(auditRow.message, /; not latched: Stripe could not confirm the charge$/);
+
+  // Another run before that period end, Stripe or not, sends nothing more.
+  for (const options of [STRIPE_DOWN, stripeAnswers()]) {
+    const again = run(f, 'send-trial-reminders.mts', ['--yes'], options);
+    assert.equal(again.status, 0, again.stderr + again.stdout);
+    assert.match(
+      again.stdout,
+      /\(1 not sent: already reminded before this period end, without the amount, since Stripe could not confirm the charge\)/,
+    );
+  }
+  assert.deepEqual(sentTo(f), ['free-month@example.com'], 'one email for that period end');
+
+  // That period end turned out free (a code 100% off for several months): a $0
+  // renewal, and the period ends a month on. With Stripe back, the reminder
+  // before the real charge goes out with the amount, and latches.
+  f.db.prepare('UPDATE users SET current_period_end = ? WHERE id = ?').run(at(48 * HOUR), id);
+  audit(f, id, 'stripe_invoice_paid', at(-DAY), `${invoicePaid('in_m2', 'sub_free', 0, 'subscription_cycle')} total=0`);
+  const real = run(f, 'send-trial-reminders.mts', ['--yes'], stripeAnswers());
+  assert.equal(real.status, 0, real.stderr + real.stdout);
+  assert.deepEqual(sentTo(f), ['free-month@example.com', 'free-month@example.com']);
+  const second = emails(f)[1];
+  assert.equal(second.subject, 'Your free period on ZeroGEX ends in 2 days');
+  assert.match(second.text, /Your paid subscription will begin at \$59\.00\/month using your Visa card ending in 4242\./);
+  assert.equal(column(f, id, 'free_period_reminder_sent_for'), 'sub_free', 'latched now that the charge is confirmed');
 });
 
 test('before the app adds the latch column, the trial reminders still go out and the run says so', { skip: sqlite3Missing }, (t) => {

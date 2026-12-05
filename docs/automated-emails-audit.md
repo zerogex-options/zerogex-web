@@ -101,7 +101,7 @@ stops a cron re-firing the same email every run. Verified list of latch columns:
 | `marketing_unsubscribed_at` | **opt-out** — excludes from marketing sends | user unsubscribes | (opt back in only manually) |
 | `payment_grace_warning_sent_for` | Grace-expiry warning (~24h before the window closes) | warning sent | **never cleared** — it stores the `payment_grace_started_at` anchor it was sent for, so a re-opened window (new anchor) stops matching and re-arms it by itself |
 | `renewal_reminder_sent_for` | Renewal reminder (quarterly / annual) | claimed just before the send, released if the send fails | **never cleared** — it stores the `current_period_end` it was sent for, so the next billing period re-arms it by itself |
-| `free_period_reminder_sent_for` | First-charge reminder after a free first month | reminder sent (with its audit row, in one transaction) | **never cleared** — it stores the subscription id it was sent for, so it goes out once per free period and a member back on a new free subscription is eligible again |
+| `free_period_reminder_sent_for` | First-charge reminder after a free first month | reminder sent (with its audit row, in one transaction); not when Stripe could not confirm the charge, which leaves only the audit row and is once per period end | **never cleared** — it stores the subscription id it was sent for, so it goes out once per free period and a member back on a new free subscription is eligible again |
 | `pro_interest_email_sent_at` | Pro interest email (sent by hand) | claimed just before the send, released if the send fails | **never** (once per member, ever) |
 
 Two **flags** (not timestamps) drive the dunning/welcome logic:
@@ -343,6 +343,13 @@ auth/transactional emails, TradeWorkz alerts and wall alerts.
   reminder already gives 7 or 30 days' notice of it, worded as a first payment.
   Skipped while paused or set to cancel, and, unmarked, when Stripe shows a $0 next
   invoice (a later run in a later period reminds them).
+- When Stripe cannot be read (an error, or no `STRIPE_SECRET_KEY`), a $0 next invoice
+  looks like the first real charge, so the reminder waits, unmarked, while the
+  timer's next run (6 hours on) still reaches the charge. On the last run that does,
+  it goes out without the amount, but sets no latch, so a period end that turns out
+  free cannot use up the reminder before the real charge. Its audit row (`not
+  latched`) keeps it to one per period end, and the run exits non-zero so the
+  failure alert names who got it.
 - A billing notice: sends regardless of the marketing opt-out, like the trial
   reminder. Latch: `free_period_reminder_sent_for`. Preview:
   `make trial-reminders PREVIEW_TO=<you> FREE_PERIOD=1`. Locked down in
