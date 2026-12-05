@@ -292,13 +292,17 @@ auth/transactional emails, TradeWorkz alerts and wall alerts.
   `docs/no-card-trial-runbook.md`.
 
 **First-charge reminder after a free first month** — `sendFreePeriodReminderEmail(to, { periodEndIso, cadence?, billing?, moneyBack?, severalPeriods? })`
-- **Subject:** `Your free month of ZeroGEX ends in 2 days` (`Your free period on ZeroGEX ends in 2 days` when the plan's period is unknown, or when more than one month was free)
+- **Subject:** `Your free month of ZeroGEX ends in 2 days` (`Your free period on ZeroGEX ends in 2 days` when the plan's period is unknown, when more than one month was free, or when a trial came before the free month)
 - The 48h reminder's twin for a plan paid up front whose first period a discount made
   free (the refer-a-friend free month, or a 100%-off promotion code). Stripe calls
   those subscriptions `active` from the start, so the trial reminder never sees them.
+  Also for a trial that ends into a free period (on the trial plan, the same free
+  month lands on the invoice that ends the trial): the trial reminder covers the
+  trial's end, and this one the real charge a period later. The webhook marks both
+  in `users.free_first_period_subscription_id`.
   Sent by the same run of `send-trial-reminders.mts`, in the same window, after the
-  trial reminders. Who is due: `core/freePeriodReminder.ts`: the subscription opened
-  free and nothing on it has taken money since, read from the paid-invoice records
+  trial reminders. Who is due: `core/freePeriodReminder.ts`: the subscription's first
+  period was free and nothing on it has taken money since, read from the paid-invoice records
   (the webhook's `stripe_invoice_paid` audit rows and `stripe_invoice_history`), not
   from `last_paid_subscription_id`, which a $0 renewal moves too. So a code 100% off
   for several months keeps the member due through each $0 renewal, and the reminder

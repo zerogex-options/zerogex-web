@@ -791,12 +791,12 @@ function currentTierCounts(): { basic: number; pro: number; public: number } {
 //                but not for a trial that started without one
 //                (core/noCardTrial.ts), which Stripe cancels at its end unless
 //                a card is added first. Also a FREE FIRST PERIOD not yet ended
-//                in a payment: a subscription that opened on a $0 invoice with
-//                no trial (users.free_first_period_subscription_id — the
-//                refer-a-friend first month free on a plan paid up front, or a
-//                100%-off code). Stripe calls it `active`, but nothing has been
-//                paid and nothing is in flight; on `converting` it sat for the
-//                whole free month.
+//                in a payment: a subscription whose first billing period a
+//                discount covered, from signup or after a trial
+//                (users.free_first_period_subscription_id — the refer-a-friend
+//                first month free, or a 100%-off code). Stripe calls it
+//                `active`, but nothing has been paid and nothing is in flight;
+//                on `converting` it sat for the whole free month.
 //   graceTrial — the trial lapsed, the first conversion charge was DECLINED, and
 //                the member is inside the same bounded grace window
 //                (payment_grace_reason='trial'). Broken out of `active` because

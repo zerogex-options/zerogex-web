@@ -6,13 +6,19 @@
 // subscription `active` from the start, so the trial reminder (which selects
 // subscription_status = 'trialing') never sees it, and the first real charge
 // (say $59 for Pro monthly) arrives a period after a $0 signup with no notice.
+// A trial can end into a free period too: on the trial plan the same first month
+// free lands on the invoice that ends the trial, so the trial reminder announces
+// an end that charges nothing, and the real charge a month later came with no
+// notice either. The webhook marks that subscription the same way once its
+// trial ends (startsFreePeriodBeforeFirstPayment in core/subscriptionPayments.ts),
+// so it is in this group as well.
 // This decides who gets that notice. The email is the trial reminder's kind
 // (core/mailer.ts buildFreePeriodReminderEmail), sent in the same window by the
 // same job (scripts/send-trial-reminders.mts).
 //
 // Due when ALL of these hold:
 //   - The member's next real charge is their first payment on this
-//     subscription (awaitingFirstCharge below): it opened free
+//     subscription (awaitingFirstCharge below): its first period was free
 //     (users.free_first_period_subscription_id names it) and no invoice on it
 //     has taken money since. Not the admin headcount's rule
 //     (inUnpaidFreeFirstPeriod in core/subscriberBucket.ts), which counts any

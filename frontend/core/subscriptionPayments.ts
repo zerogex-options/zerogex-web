@@ -73,7 +73,8 @@ function isZeroOpeningInvoice(message: string): boolean {
  * in full (nothing bought, see isNothingOwedInvoice below): the row's `amount=`
  * cannot tell the two apart, and only rows written since `total=` was added to
  * it carry what would. maybeStampFirstPayment reads the invoice itself and
- * counts only the first.
+ * counts only the first; isSubscriptionPurchaseEvidence below draws the same
+ * line wherever a row can.
  */
 export function isSubscriptionPaymentEvidence(type: string, message: string): boolean {
   // Already filtered at write time by maybeStampFirstPayment, which applies the
@@ -121,6 +122,27 @@ export function isNothingOwedInvoice(input: {
 }
 
 /**
+ * Whether one audit row proves something was BOUGHT on the subscription it
+ * names: isSubscriptionPaymentEvidence, less a paid invoice a discount covered
+ * in full (isNothingOwedInvoice). That is the line the webhook draws before it
+ * moves the paid pointer the admin headcount reads (maybeStampFirstPayment), so
+ * the ledger and the Conversion Conveyor, which replay that headcount from the
+ * audit trail, book a member's first payment where the chart does: at their
+ * first real charge, not at a $0 invoice inside a free stretch.
+ *
+ * Only a row written since `total=` was added to it can say so. An older $0 row,
+ * or one whose total was not recorded, counts as it always has.
+ */
+export function isSubscriptionPurchaseEvidence(type: string, message: string): boolean {
+  if (!isSubscriptionPaymentEvidence(type, message)) return false;
+  if (type !== 'stripe_invoice_paid') return true;
+  const amount = message.match(/\bamount=(\d+)\b/)?.[1];
+  const total = message.match(/\btotal=(-?\d+)\b/)?.[1];
+  if (amount == null || total == null) return true;
+  return !isNothingOwedInvoice({ amountPaid: Number(amount), total: Number(total) });
+}
+
+/**
  * Whether an invoice after the one that opened it has been paid on this
  * subscription, whatever it came to, read from the member's
  * `stripe_invoice_paid` audit messages.
@@ -157,7 +179,9 @@ export function hasPaidInvoiceAfterOpening(
  * was paid in either case (isSubscriptionPaymentEvidence agrees); what this
  * decides is where the member is counted until something is — see
  * freeFirstPeriodSubscriptionId in core/subscriberBucket.ts. A subtotal that is
- * missing reads as no, which leaves the member on Converting as before.
+ * missing reads as no, which leaves the member on Converting as before. A trial
+ * that ends into a free period is caught at the invoice that ends it instead
+ * (startsFreePeriodBeforeFirstPayment below).
  */
 export function isFreeFirstPeriodInvoice(input: {
   billingReason: string | null;
@@ -167,6 +191,45 @@ export function isFreeFirstPeriodInvoice(input: {
   if (input.billingReason !== 'subscription_create') return false;
   if (input.amountPaid !== 0) return false;
   return typeof input.subtotal === 'number' && input.subtotal > 0;
+}
+
+/**
+ * Whether a paid invoice starts a FREE PERIOD on a subscription nothing has been
+ * bought on yet: a renewal a discount covered in full (isNothingOwedInvoice), on
+ * the subscription the member is on, whose paid pointer does not name it. The
+ * webhook then points users.free_first_period_subscription_id at it, the same
+ * marker isFreeFirstPeriodInvoice sets for a subscription that opens free.
+ *
+ * This is how a trial ends into a free period: the refer-a-friend first month
+ * free lands on the invoice that ends the trial on the trial plan, and so does
+ * a promotion code 100% off typed at a trial's checkout. The member has access
+ * and an `active` subscription, has paid nothing, and their first real charge
+ * is a whole period away. Unmarked, the headcount put them on Converting, a
+ * charge in flight, for that whole period, and a decline of that first real
+ * charge on Full Subscriber. Marked, they count on Free Trial and that decline
+ * as Trial Grace (core/subscriberBucket.ts), and the free-period reminder gives
+ * them notice before the charge (core/freePeriodReminder.ts). A later free
+ * renewal of a subscription that opened free names the same subscription again,
+ * which changes nothing.
+ *
+ * Never for a member who has bought something on the subscription (a code
+ * covering a paying member's renewal leaves them a paying member), for an
+ * invoice on a subscription they have left (which would take the marker off
+ * the one they are on), or for anything but a renewal (a plan change's invoice
+ * opens no period of its own).
+ */
+export function startsFreePeriodBeforeFirstPayment(input: {
+  billingReason: string | null;
+  amountPaid: number | null | undefined;
+  total: number | null | undefined;
+  invoiceSubscriptionId: string;
+  currentSubscriptionId: string | null;
+  lastPaidSubscriptionId: string | null;
+}): boolean {
+  if (input.billingReason !== 'subscription_cycle') return false;
+  if (!isNothingOwedInvoice({ amountPaid: input.amountPaid, total: input.total })) return false;
+  if (input.currentSubscriptionId !== input.invoiceSubscriptionId) return false;
+  return input.lastPaidSubscriptionId !== input.invoiceSubscriptionId;
 }
 
 /**
