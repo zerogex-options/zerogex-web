@@ -73,6 +73,9 @@ export type FreePeriodReminderInput = {
   // .charged and .freeRenewals in core/subscriptionPayments.ts.
   chargedOnSubscription: boolean;
   freeRenewalsOnSubscription: number;
+  // Whether that subscription began with a trial (subscriptionTrialed in
+  // core/subscriptionPayments.ts). Omitted reads as no.
+  trialedOnSubscription?: boolean;
   // The plan's billing period, from its price id (core/stripe.ts priceIdToSku,
   // the same lookup the renewal reminder uses). Null when the price is not one
   // we can place.
@@ -118,15 +121,30 @@ type SubscriptionFreeTime = {
   freeFirstPeriodSubscriptionId: string | null;
   chargedOnSubscription: boolean;
   freeRenewalsOnSubscription: number;
+  trialedOnSubscription?: boolean;
 };
+
+// Whether the subscription's first billing period was free: the marker
+// (users.free_first_period_subscription_id) names it, and it did not begin
+// with a trial. A trial's opening invoice is the trial's, never a free period,
+// so on a subscription that trialed the marker can only have been set at a free
+// renewal (a webhook that marks the free month a trial ends into), and that
+// renewal is counted as a renewal below, not a second time as the opening.
+export function subscriptionOpenedFree(input: SubscriptionFreeTime): boolean {
+  if (!input.stripeSubscriptionId || input.trialedOnSubscription) return false;
+  return input.freeFirstPeriodSubscriptionId === input.stripeSubscriptionId;
+}
 
 // How many billing periods on the subscription have been free: the one it
 // opened with, if that was free, and every $0 renewal since. A trial is not
-// counted: it is the trial reminder's to announce.
+// counted: it is the trial reminder's to announce. A trialed subscription the
+// marker names had at least one free renewal, even if its row is missing.
 export function freePeriodsOnSubscription(input: SubscriptionFreeTime): number {
   if (!input.stripeSubscriptionId) return 0;
-  const openedFree = input.freeFirstPeriodSubscriptionId === input.stripeSubscriptionId;
-  return (openedFree ? 1 : 0) + Math.max(0, input.freeRenewalsOnSubscription);
+  const renewals = Math.max(0, input.freeRenewalsOnSubscription);
+  if (subscriptionOpenedFree(input)) return 1 + renewals;
+  const marked = input.freeFirstPeriodSubscriptionId === input.stripeSubscriptionId;
+  return marked ? Math.max(1, renewals) : renewals;
 }
 
 // Whether the member's next real charge is their first payment on the

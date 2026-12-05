@@ -326,3 +326,20 @@ export function readSubscriptionCharges(
   }
   return { charged, freeRenewals: freeRenewals.size };
 }
+
+/**
+ * Whether ONE subscription began with a trial, from the member's
+ * `stripe_subscription_sync` audit rows: the webhook writes one each time it
+ * syncs a subscription ("Subscription sub_… status=trialing tier=…"), so a
+ * trial leaves at least one reading `status=trialing`. The same evidence
+ * backfillFreeFirstPeriods in core/db.ts reads. What it settles is whether a
+ * free-period marker on the subscription stands for its opening period or for
+ * a free renewal after the trial (subscriptionOpenedFree in
+ * core/freePeriodReminder.ts).
+ */
+export function subscriptionTrialed(subscriptionId: string, syncMessages: ReadonlyArray<string>): boolean {
+  // Anchored on the id and the space after the status, so neither another id
+  // it is a prefix of nor a status that starts with "trialing" can match.
+  const marker = `Subscription ${subscriptionId} status=trialing `;
+  return syncMessages.some((message) => message.includes(marker));
+}

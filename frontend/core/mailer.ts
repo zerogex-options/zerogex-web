@@ -810,6 +810,22 @@ export type TrialReminderEmailOptions = {
     // portal's add-a-card flow.
     addCardUrl: string;
   } | null;
+  // The first bill after the trial comes to $0: a discount covers the billing
+  // period after it (the refer-a-friend first month free stacked onto the Basic
+  // monthly trial, a 100%-off promotion code typed at checkout with a trial), or
+  // an account credit pays it. Nothing is charged when the trial ends, so the
+  // email says that period is free too, that another email comes before the
+  // first payment (the free-period reminder, or the renewal reminder on a
+  // quarterly or annual plan), and that the cancel deadline is that payment, not
+  // the trial's end. It names no charge or card (none is due yet), and carries
+  // no Pro offer, whose "your first payment on <trial end>" would be wrong, and
+  // no promo-rate line. The caller passes it when Stripe's preview of the
+  // invoice that ends the trial comes to $0. `cadence` names the period ("your
+  // first month after it"); null names it generically. `noCard` still wins:
+  // without a card the trial ends instead of converting.
+  firstPeriodFree?: {
+    cadence: BillingCadence | null;
+  } | null;
 };
 
 // The charge and card details both pre-charge reminders print: the trial
@@ -894,18 +910,31 @@ export function buildTrialReminderEmail(opts: TrialReminderEmailOptions): {
   // a decorative date.
   const trialEndDate = formatTrialEndDateTime(opts.trialEndIso);
   if (opts.noCard) return buildNoCardTrialReminderEmail(trialEndDate, opts.billing ?? null, opts.noCard.addCardUrl);
-  const promoLabel = opts.promoIntroLabel ?? null;
+  // A $0 first bill after the trial (see the option): nothing is charged when
+  // the trial ends, so nothing below may say it is.
+  const firstPeriodFree = opts.firstPeriodFree ?? null;
+  const promoLabel = firstPeriodFree ? null : (opts.promoIntroLabel ?? null);
   const dormant = opts.dormant === true;
-  const proUpgrade = dormant ? null : (opts.proUpgrade ?? null);
+  const proUpgrade = dormant || firstPeriodFree ? null : (opts.proUpgrade ?? null);
+  // "your first month after it", or generically for a plan we cannot place.
+  const freeNoun = firstPeriodFree?.cadence ? FREE_PERIOD_NOUN[firstPeriodFree.cadence] : null;
+  const freeAfter = freeNoun ? `your first ${freeNoun} after it` : 'the first billing period after it';
   // The dormant subject names the charge instead of the trial ending. A member
   // who never came back has no mental model of "my trial" to attach a reminder
   // to; what they will recognize later is the line on their statement, so the
   // subject is written to be recognized now rather than then. It says outright
   // that no action is needed — "a quick check" implied one was, which for a
   // member who has not used the product reads as a prompt to cancel.
-  const subject = dormant
-    ? 'Before your ZeroGEX trial converts - nothing you need to do'
-    : 'Your ZeroGEX free trial ends in 2 days';
+  //
+  // With a free period after the trial there is no charge to name yet, so
+  // engaged and dormant alike are told what comes next: more free time.
+  const subject = firstPeriodFree
+    ? freeNoun
+      ? `Your ZeroGEX free trial ends in 2 days - then a free ${freeNoun}`
+      : 'Your ZeroGEX free trial ends in 2 days - nothing is charged then'
+    : dormant
+      ? 'Before your ZeroGEX trial converts - nothing you need to do'
+      : 'Your ZeroGEX free trial ends in 2 days';
 
   const accountUrl = `${getAppUrl()}/account`;
   const safeAccountUrl = escapeHtml(accountUrl);
@@ -919,9 +948,11 @@ export function buildTrialReminderEmail(opts: TrialReminderEmailOptions): {
 
   // "Your subscription will begin at $X/month using your Visa card ending in
   // 1234" — the exact charge, brand, and last-4 come from Stripe (see
-  // resolveBillingDetails in the cron); we only format them here. The method
-  // phrase is paymentMethodPhrase below, which handles Link and wallets.
-  const billing = opts.billing ?? null;
+  // lookUpNextCharge in the cron); we only format them here. The method
+  // phrase is paymentMethodPhrase below, which handles Link and wallets. None
+  // when the first period after the trial is free: nothing is charged when it
+  // ends, and the email before the first payment names the charge and card.
+  const billing = firstPeriodFree ? null : (opts.billing ?? null);
   const method = billing ? paymentMethodPhrase(billing) : null;
   const cardTextPhrase = method?.text ?? null;
   const cardHtmlPhrase = method?.html ?? null;
@@ -962,12 +993,21 @@ export function buildTrialReminderEmail(opts: TrialReminderEmailOptions): {
   // The charge, the date and the amount stay in the first two paragraphs in
   // both variants. That is the part that makes an unrecognized statement line
   // impossible, and it is not the part that was reading as a cancel prompt.
-  const openerText = dormant
-    ? `A quick heads-up so nothing catches you out: your ZeroGEX free trial ends on ${trialEndDate} and turns into a paid subscription automatically. There's nothing you need to do\u00a0- your access simply carries on.`
-    : `A quick heads-up: your ZeroGEX free trial ends on ${trialEndDate} and turns into a paid subscription automatically\u00a0- your first payment will be charged then unless you cancel before that.`;
-  const openerHtml = dormant
-    ? `A quick heads-up so nothing catches you out: your ZeroGEX free trial ends on <strong>${escapeHtml(trialEndDate)}</strong> and <strong>turns into a paid subscription automatically</strong>. There's nothing you need to do\u00a0- your access simply carries on.`
-    : `A quick heads-up: your ZeroGEX free trial ends on <strong>${escapeHtml(trialEndDate)}</strong> and <strong>turns into a paid subscription automatically</strong>\u00a0- your first payment will be charged then unless you cancel before that.`;
+  //
+  // With a free period after the trial, neither is true when the trial ends:
+  // nothing is charged, and the first payment comes a period later, after
+  // another email (firstPeriodFreeOpener below).
+  const freeOpener = firstPeriodFree ? firstPeriodFreeOpener(trialEndDate, freeAfter, dormant) : null;
+  const openerText =
+    freeOpener?.text ??
+    (dormant
+      ? `A quick heads-up so nothing catches you out: your ZeroGEX free trial ends on ${trialEndDate} and turns into a paid subscription automatically. There's nothing you need to do\u00a0- your access simply carries on.`
+      : `A quick heads-up: your ZeroGEX free trial ends on ${trialEndDate} and turns into a paid subscription automatically\u00a0- your first payment will be charged then unless you cancel before that.`);
+  const openerHtml =
+    freeOpener?.html ??
+    (dormant
+      ? `A quick heads-up so nothing catches you out: your ZeroGEX free trial ends on <strong>${escapeHtml(trialEndDate)}</strong> and <strong>turns into a paid subscription automatically</strong>. There's nothing you need to do\u00a0- your access simply carries on.`
+      : `A quick heads-up: your ZeroGEX free trial ends on <strong>${escapeHtml(trialEndDate)}</strong> and <strong>turns into a paid subscription automatically</strong>\u00a0- your first payment will be charged then unless you cancel before that.`);
 
   // The "you don't have to do anything" line. It sits directly under the price
   // so the two facts a member needs — what you'll be charged, and that you need
@@ -1014,19 +1054,27 @@ export function buildTrialReminderEmail(opts: TrialReminderEmailOptions): {
   //
   // The offer of help is genuine, not a delaying tactic: most of this cohort
   // signed up meaning to use it and never found their way in.
+  //
+  // The cancel deadline is the first payment. Ordinarily that is the trial's
+  // end; with a free period after the trial it is a period later, and a cancel
+  // takes effect at the end of the current period, so canceling during the
+  // trial would only give up the free period. Hence "no need to decide yet".
+  const cancelByText = firstPeriodFree ? 'before your first payment' : `before ${trialEndDate}`;
+  const cancelByHtml = firstPeriodFree ? 'before your first payment' : `before ${escapeHtml(trialEndDate)}`;
+  const notYet = firstPeriodFree ? "there's no need to decide before the trial ends: " : '';
   const closingText = dormant
     ? [
         "If you haven't had a chance to dig in yet, that's the part I'd like to fix. Reply to this email and tell me what you trade\u00a0- I'll point you at the two or three levels on the board that actually matter for it. That's usually the whole gap between signing up and it being useful.",
         '',
-        `And if you've decided ZeroGEX isn't for you, you can cancel your subscription with the Cancel subscription link on your account page (${accountUrl}) before ${trialEndDate} and you won't be charged.`,
+        `And if you've decided ZeroGEX isn't for you, you can cancel your subscription with the Cancel subscription link on your account page (${accountUrl}) ${cancelByText} and you won't be charged.`,
       ]
     : [
-        `If it isn't the right fit, you can cancel anytime before ${trialEndDate} with the Cancel subscription link on your account page (${accountUrl}) and you won't be charged a cent.`,
+        `If it isn't the right fit, ${notYet}you can cancel anytime ${cancelByText} with the Cancel subscription link on your account page (${accountUrl}) and you won't be charged a cent.`,
       ];
   const closingHtml = dormant
     ? `<p>If you haven't had a chance to dig in yet, that's the part I'd like to fix. Reply to this email and tell me what you trade\u00a0- I'll point you at the two or three levels on the board that actually matter for it. That's usually the whole gap between signing up and it being useful.</p>
-      <p>And if you've decided ZeroGEX isn't for you, you can cancel your subscription with the <strong>Cancel subscription</strong> link on your <a href="${safeAccountUrl}" style="color: #f5b400; font-weight: 600;">account page</a> before ${escapeHtml(trialEndDate)} and you won't be charged.</p>`
-    : `<p>If it isn't the right fit, you can cancel anytime before ${escapeHtml(trialEndDate)} with the <strong>Cancel subscription</strong> link on your <a href="${safeAccountUrl}" style="color: #f5b400; font-weight: 600;">account page</a> and you won't be charged a cent.</p>`;
+      <p>And if you've decided ZeroGEX isn't for you, you can cancel your subscription with the <strong>Cancel subscription</strong> link on your <a href="${safeAccountUrl}" style="color: #f5b400; font-weight: 600;">account page</a> ${cancelByHtml} and you won't be charged.</p>`
+    : `<p>If it isn't the right fit, ${notYet}you can cancel anytime ${cancelByHtml} with the <strong>Cancel subscription</strong> link on your <a href="${safeAccountUrl}" style="color: #f5b400; font-weight: 600;">account page</a> and you won't be charged a cent.</p>`;
 
   const text = [
     'Hello,',
@@ -1073,6 +1121,26 @@ export function buildTrialReminderEmail(opts: TrialReminderEmailOptions): {
   `.trim();
 
   return { subject, html, text };
+}
+
+// The opener when the first bill after the trial is $0 (firstPeriodFree on
+// TrialReminderEmailOptions): the trial ends, the period after it is free too,
+// nothing is charged then, and another email comes before the first payment.
+// The dormant one keeps its own "nothing you need to do", for the reason the
+// ordinary dormant opener does.
+function firstPeriodFreeOpener(
+  trialEndDate: string,
+  freeAfter: string,
+  dormant: boolean,
+): { text: string; html: string } {
+  const lead = dormant ? 'A quick heads-up so nothing catches you out' : 'A quick heads-up';
+  const next = dormant
+    ? "There's nothing you need to do - your access simply carries on, and we'll email you again before your first payment."
+    : "We'll email you again before your first payment.";
+  return {
+    text: `${lead}: your ZeroGEX free trial ends on ${trialEndDate}, and ${freeAfter} is free too, so nothing will be charged then. ${next}`,
+    html: `${lead}: your ZeroGEX free trial ends on <strong>${escapeHtml(trialEndDate)}</strong>, and <strong>${freeAfter} is free too</strong>, so nothing will be charged then. ${next}`,
+  };
 }
 
 // The ~48h reminder for a trial that started without a card and still has none

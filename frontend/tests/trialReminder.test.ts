@@ -340,3 +340,107 @@ test('without a resolvable price the no-card reminder still sends, naming no amo
   assert.match(text, /begins when the trial ends/);
   assert.doesNotMatch(text, /\$\d/);
 });
+
+// ---------------------------------------------------------------------------
+// A free period after the trial (firstPeriodFree): the bill that ends the trial
+// comes to $0, because the refer-a-friend first month free is stacked onto the
+// Basic monthly trial, a 100%-off code was typed with the trial, or a credit
+// pays it. Nothing is charged when the trial ends, so the email must not say
+// anything is, and the cancel deadline is the first payment, a period later.
+// ---------------------------------------------------------------------------
+
+const FREE_MONTH = { cadence: 'monthly' as const };
+const CARD = { chargeLabel: '$39.00/month', cardBrand: 'Visa', cardLast4: '4242', statementDescriptor: 'ZEROGEX' };
+
+test('a free month after the trial: nothing is charged when it ends, and another email comes first', () => {
+  const { subject, text, html } = buildTrialReminderEmail({ trialEndIso: TRIAL_END_EDT, firstPeriodFree: FREE_MONTH });
+
+  assert.equal(subject, 'Your ZeroGEX free trial ends in 2 days - then a free month');
+  assert.match(
+    text,
+    /your ZeroGEX free trial ends on September 14, 2026 at 6:03 AM EDT, and your first month after it is free too, so nothing will be charged then\. We'll email you again before your first payment\./,
+  );
+  assert.match(html, /<strong>your first month after it is free too<\/strong>/);
+  assert.match(text, /there's nothing you need to do\u00a0- your access carries straight on/);
+  // The deadline is the first payment, and canceling during the trial would
+  // only give up the free month.
+  assert.match(
+    text,
+    /there's no need to decide before the trial ends: you can cancel anytime before your first payment with the Cancel subscription link on your account page \(\S+\) and you won't be charged a cent\./,
+  );
+  assert.doesNotMatch(text, /cancel anytime before September/);
+  assert.match(html, />Manage subscription</);
+});
+
+test('a free month after the trial never says the trial end charges anything', () => {
+  // Everything a caller might still pass: the charge and card, the promo rate,
+  // the Pro offer. None of it is true at the trial's end, so none of it shows.
+  const { text, html } = buildTrialReminderEmail({
+    trialEndIso: TRIAL_END_EDT,
+    billing: CARD,
+    promoIntroLabel: 'first 12 months',
+    proUpgrade: PRO_UPGRADE,
+    firstPeriodFree: FREE_MONTH,
+  });
+  for (const body of [text, html]) {
+    assert.doesNotMatch(body, /turns into a paid subscription/);
+    assert.doesNotMatch(body, /will be charged then unless/);
+    assert.doesNotMatch(body, /will begin at|\$39|4242|statement/);
+    assert.doesNotMatch(body, /introductory rate/);
+    // Its "your first payment on <trial end>" would be wrong.
+    assert.doesNotMatch(body, /Want Pro instead|Switch to Pro/);
+  }
+});
+
+test('the dormant copy with a free month after the trial keeps its "nothing you need to do"', () => {
+  const { subject, text, html } = buildTrialReminderEmail({
+    trialEndIso: TRIAL_END_EDT,
+    dormant: true,
+    firstPeriodFree: FREE_MONTH,
+  });
+  assert.equal(subject, 'Your ZeroGEX free trial ends in 2 days - then a free month');
+  assert.match(
+    text,
+    /^A quick heads-up so nothing catches you out: your ZeroGEX free trial ends on September 14, 2026 at 6:03 AM EDT, and your first month after it is free too, so nothing will be charged then\. There's nothing you need to do\u00a0- your access simply carries on, and we'll email you again before your first payment\.$/m,
+  );
+  assert.match(text, /account page \(\S+\) before your first payment and you won't be charged\./);
+  assert.match(text, /Reply to this email and tell me what you trade/);
+  assert.doesNotMatch(text, /turns into a paid subscription|before September/);
+  assert.doesNotMatch(html, />Manage subscription</);
+});
+
+test('the free period after the trial is named by the plan, or generically', () => {
+  const quarter = buildTrialReminderEmail({ trialEndIso: TRIAL_END_EDT, firstPeriodFree: { cadence: 'quarterly' } });
+  assert.equal(quarter.subject, 'Your ZeroGEX free trial ends in 2 days - then a free quarter');
+  assert.match(quarter.text, /your first quarter after it is free too/);
+
+  const year = buildTrialReminderEmail({ trialEndIso: TRIAL_END_EDT, firstPeriodFree: { cadence: 'annual' } });
+  assert.equal(year.subject, 'Your ZeroGEX free trial ends in 2 days - then a free year');
+  assert.match(year.text, /your first year after it is free too/);
+
+  const unknown = buildTrialReminderEmail({ trialEndIso: TRIAL_END_EDT, firstPeriodFree: { cadence: null } });
+  assert.equal(unknown.subject, 'Your ZeroGEX free trial ends in 2 days - nothing is charged then');
+  assert.match(unknown.text, /the first billing period after it is free too, so nothing will be charged then/);
+  assert.doesNotMatch(unknown.text, /free month/);
+});
+
+test('without a card the no-card reminder still wins over a free period after the trial', () => {
+  const { subject, text } = buildTrialReminderEmail({
+    trialEndIso: TRIAL_END_EDT,
+    noCard: NO_CARD,
+    firstPeriodFree: FREE_MONTH,
+  });
+  assert.match(subject, /add a card to keep it/);
+  assert.match(text, /no card on your account/);
+  assert.doesNotMatch(text, /free too/);
+});
+
+test('no free period passed, no change: the ordinary copy is exactly as before', () => {
+  for (const base of [
+    { trialEndIso: TRIAL_END_EDT, billing: CARD },
+    { trialEndIso: TRIAL_END_EDT, billing: CARD, dormant: true },
+    { trialEndIso: TRIAL_END_EDT, billing: CARD, proUpgrade: PRO_UPGRADE },
+  ]) {
+    assert.deepEqual(buildTrialReminderEmail({ ...base, firstPeriodFree: null }), buildTrialReminderEmail(base));
+  }
+});

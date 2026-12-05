@@ -245,14 +245,16 @@ auth/transactional emails, TradeWorkz alerts and wall alerts.
 
 ### 3.3 Trial-end & billing / dunning
 
-**48h trial-end reminder** — `sendTrialReminderEmail(to, { trialEndIso, promoIntroLabel?, billing?, dormant?, proUpgrade? })`
-- **Subject:** `Your ZeroGEX free trial ends in 2 days`
+**48h trial-end reminder** — `sendTrialReminderEmail(to, { trialEndIso, promoIntroLabel?, billing?, dormant?, proUpgrade?, noCard?, firstPeriodFree? })`
+- **Subject:** `Your ZeroGEX free trial ends in 2 days` (`... - then a free month` when the
+  first bill after the trial is $0, below)
 - Courtesy heads-up before auto-conversion. When `billing` is resolved from Stripe it
   names the exact charge + card ("Your subscription will begin at $X/month using your
   Visa card ending in 1234"). Manage-subscription CTA. No FOH footer.
 - **The email must never imply the trial needs an action to continue.** The opener says
   the trial "turns into a paid subscription automatically", and the "there's nothing you
-  need to do" line sits directly under the price. Locked down in
+  need to do" line sits directly under the price (when the first bill after the trial is
+  $0, it says that month is free too instead). Locked down in
   `tests/trialReminder.test.ts`.
 - **Carries no discount.** It used to offer 25% off for a year via a signed one-click
   `/convert` link. That handed a discount to the highest-intent cohort in the book — a
@@ -276,6 +278,21 @@ auth/transactional emails, TradeWorkz alerts and wall alerts.
   at signup, and still renders.
 - `dormant` (member never returned after signup) leads with the charge, puts the help
   offer before the exit, and carries no CTA button at all.
+- **When the first bill after the trial is $0** (`firstPeriodFree`): the refer-a-friend
+  month stacked onto the Basic monthly trial, a 100%-off code typed with a trial, or a
+  credit that pays the invoice. The job reads it from Stripe's preview of the invoice
+  that ends the trial. Nothing is charged when the trial ends, so the opener says the
+  month after the trial is free too and that another email comes before the first
+  payment (the first-charge reminder below, or the renewal reminder on a quarterly or
+  annual plan). The cancel line gives "before your first payment" as the deadline, with
+  "no need to decide before the trial ends" (a cancel during the trial would give up the
+  free month). No charge or card line, no Pro offer (its "first payment on <trial end>"
+  would be wrong), no promo-rate line. Subject `Your ZeroGEX free trial ends in 2 days -
+  then a free month` (quarter or year by plan; `- nothing is charged then` for a price
+  we can't place), dormant or not; the dormant body keeps its own wording. The no-card
+  copy still wins. The audit row adds "first bill after the trial is $0". Preview with
+  `make trial-reminders PREVIEW_TO=<you> FREE_AFTER_TRIAL=1`; `RENDER=<email>` prints a
+  member's "First bill" line.
 
 **No-card trial variants** (`BILLING_NO_CARD_TRIAL`, `core/noCardTrial.ts`)
 - A trial that started without a card gets its own copy wherever the card copy

@@ -8,11 +8,12 @@ import {
   isFreePeriodReminderDue,
   renewalReminderCovers,
   severalFreePeriods,
+  subscriptionOpenedFree,
   type FreePeriodReminderInput,
 } from '../core/freePeriodReminder.ts';
 import { isRenewalReminderDue } from '../core/renewalReminder.ts';
 import { inUnpaidFreeFirstPeriod } from '../core/subscriberBucket.ts';
-import { readSubscriptionCharges } from '../core/subscriptionPayments.ts';
+import { readSubscriptionCharges, subscriptionTrialed } from '../core/subscriptionPayments.ts';
 
 // The notice before the first real charge after a FREE period: a plan paid up
 // front whose first period a discount covered (the refer-a-friend month, a
@@ -206,6 +207,51 @@ test('how many periods were free: the opening one if it was, and each $0 renewal
   assert.equal(severalFreePeriods({ ...trial, freeRenewalsOnSubscription: 3 }), true, 'a longer code after a trial');
   assert.equal(freePeriodsOnSubscription({ ...trial, freeRenewalsOnSubscription: 0 }), 0);
   assert.equal(freePeriodsOnSubscription({ ...opened, stripeSubscriptionId: null }), 0);
+});
+
+test('a trial whose free month the webhook marked as a free period counts it once', () => {
+  // A webhook may mark the free month a trial ends into with the same column a
+  // subscription that opened free carries (users.free_first_period_subscription_id).
+  // That month is also a $0 renewal on the payment records, so without telling
+  // the two apart it counted twice: "your free period" for one free month, and
+  // never "after the trial".
+  const marked = {
+    stripeSubscriptionId: 'sub_trial',
+    freeFirstPeriodSubscriptionId: 'sub_trial',
+    chargedOnSubscription: false,
+    freeRenewalsOnSubscription: 1,
+    trialedOnSubscription: true,
+  };
+  assert.equal(subscriptionOpenedFree(marked), false, 'a trial opens on the trial, never on a free period');
+  assert.equal(freePeriodsOnSubscription(marked), 1);
+  assert.equal(severalFreePeriods(marked), false, 'one free month: "your free month"');
+  assert.equal(awaitingFirstCharge(marked), true);
+  // A longer code after the trial still reads as several.
+  assert.equal(freePeriodsOnSubscription({ ...marked, freeRenewalsOnSubscription: 3 }), 3);
+  // Marked with its $0 row missing: still one free period, not none.
+  assert.equal(freePeriodsOnSubscription({ ...marked, freeRenewalsOnSubscription: 0 }), 1);
+  assert.equal(
+    freePeriodReminderSkip(freeMonth({ tier: 'basic', ...marked })),
+    null,
+    'due before the first real charge, like any trial whose month after it was free',
+  );
+
+  // Without a trial the marker is the opening period, counted beside renewals.
+  const opened = { ...marked, trialedOnSubscription: false };
+  assert.equal(subscriptionOpenedFree(opened), true);
+  assert.equal(freePeriodsOnSubscription(opened), 2);
+  assert.equal(subscriptionOpenedFree({ ...opened, trialedOnSubscription: undefined }), true, 'omitted reads as no trial');
+  assert.equal(subscriptionOpenedFree({ ...opened, freeFirstPeriodSubscriptionId: 'sub_other' }), false);
+  assert.equal(subscriptionOpenedFree({ ...opened, stripeSubscriptionId: null }), false);
+});
+
+test('whether a subscription trialed is read off the webhook\'s sync rows for that subscription', () => {
+  const sync = (sub: string, status: string) => `Subscription ${sub} status=${status} tier=basic cancelAtPeriodEnd=false`;
+  assert.equal(subscriptionTrialed('sub_a', [sync('sub_a', 'active'), sync('sub_a', 'trialing')]), true);
+  assert.equal(subscriptionTrialed('sub_a', [sync('sub_a', 'active')]), false);
+  assert.equal(subscriptionTrialed('sub_a', []), false);
+  // Another subscription's trial, including one whose id this one is a prefix of.
+  assert.equal(subscriptionTrialed('sub_a', [sync('sub_b', 'trialing'), sync('sub_ab', 'trialing')]), false);
 });
 
 test('nothing is charged while paused or set to cancel, so no notice', () => {
