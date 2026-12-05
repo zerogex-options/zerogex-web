@@ -22,9 +22,10 @@
 // current rate" instead of guessing a figure.
 //
 // A plan whose first quarter or year was free (a 100%-off promotion code: the
-// subscription opened on a $0 invoice, and nothing on it has taken money since,
-// however many $0 renewals a longer code gave it; awaitingFirstCharge in
-// core/freePeriodReminder.ts, read from the payment records) gets the same
+// subscription opened on a $0 invoice, or, after a trial, its first renewal
+// was settled at $0), and nothing on it has taken money since, however many $0
+// renewals a longer code gave it (awaitingFirstCharge in
+// core/freePeriodReminder.ts, read from the payment records), gets the same
 // notice in the words that are true for it: the free period ends and the FIRST
 // payment is charged, not a renewal of a period already paid for. If the
 // subscription was sold under the 7-day money-back guarantee (Stripe metadata
@@ -102,7 +103,7 @@ const { getDb } = await import('../core/db.ts');
 const { priceIdToSku } = await import('../core/stripe.ts');
 const { isRenewalReminderDue } = await import('../core/renewalReminder.ts');
 const { previewNextInvoice } = await import('../core/stripeInvoicePreview.ts');
-const { awaitingFirstCharge } = await import('../core/freePeriodReminder.ts');
+const { awaitingFirstCharge, severalFreePeriods } = await import('../core/freePeriodReminder.ts');
 const { readSubscriptionCharges } = await import('../core/subscriptionPayments.ts');
 
 type Candidate = {
@@ -152,10 +153,11 @@ const due = candidates
 // The due members whose coming charge is their first payment (see the header),
 // and whether more than one billing period was free. What has taken money is
 // read from the payment records, not users.last_paid_subscription_id, which a
-// $0 renewal moves too (readSubscriptionCharges in core/subscriptionPayments.ts
-// has the why): the webhook's stripe_invoice_paid audit rows and the daily
-// import into stripe_invoice_history. Read only for subscriptions that opened
-// free.
+// $0 renewal can move too (readSubscriptionCharges in
+// core/subscriptionPayments.ts has the why): the webhook's stripe_invoice_paid
+// audit rows and the daily import into stripe_invoice_history. Read for every
+// due member, not only those whose subscription opened free: a trial whose
+// first renewal was free is marked on no column.
 const firstPayments = new Map<string, { severalPeriods: boolean }>();
 const invoicePaidRows = db.prepare(`SELECT message FROM audit_events WHERE type = 'stripe_invoice_paid' AND user_id = ?`);
 const importedRows = db.prepare(
@@ -163,22 +165,19 @@ const importedRows = db.prepare(
     WHERE user_id = ? AND status = 'paid' AND amount_paid > 0`,
 );
 for (const { user } of due) {
-  if (user.free_first_period_subscription_id !== user.stripe_subscription_id) continue;
   const charges = readSubscriptionCharges(user.stripe_subscription_id, {
     invoicePaidMessages: (invoicePaidRows.all(user.id) as Array<{ message: string }>).map((row) => row.message),
     importedInvoices: (
       importedRows.all(user.id) as Array<{ subscription_id: string | null; status: string; amount_paid: number }>
     ).map((row) => ({ subscriptionId: row.subscription_id, status: row.status, amountPaid: Number(row.amount_paid) })),
   });
-  if (
-    awaitingFirstCharge({
-      stripeSubscriptionId: user.stripe_subscription_id,
-      freeFirstPeriodSubscriptionId: user.free_first_period_subscription_id,
-      chargedOnSubscription: charges.charged,
-    })
-  ) {
-    firstPayments.set(user.id, { severalPeriods: charges.freeRenewal });
-  }
+  const freeTime = {
+    stripeSubscriptionId: user.stripe_subscription_id,
+    freeFirstPeriodSubscriptionId: user.free_first_period_subscription_id,
+    chargedOnSubscription: charges.charged,
+    freeRenewalsOnSubscription: charges.freeRenewals,
+  };
+  if (awaitingFirstCharge(freeTime)) firstPayments.set(user.id, { severalPeriods: severalFreePeriods(freeTime) });
 }
 
 console.log(`Renewal reminders: ${due.length} due of ${candidates.length} active subscription(s).`);

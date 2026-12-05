@@ -170,6 +170,33 @@ test('a code free for two years: after its $0 renewal, the first real charge is 
   assert.match(message, /; first payment after several free billing periods$/);
 });
 
+test('after a trial, a first year a code made free is still the first payment', (t) => {
+  const f = fixture(t, 'trial-free-year');
+  // Started on a trial, and the first bill after it was $0: no column marks
+  // the free year, the payment records do. A trial is never sold under the
+  // guarantee.
+  const id = annualMember(f, 'trial-free-year@example.com', 'sub_free_year', {});
+  audit(f, id, 'stripe_invoice_paid', at(-352 * DAY), `${invoicePaid('in_trial', 'sub_free_year', 0, 'subscription_create')} total=0`);
+  audit(f, id, 'stripe_invoice_paid', at(-345 * DAY), `${invoicePaid('in_y1', 'sub_free_year', 0, 'subscription_cycle')} total=0`);
+  // The same start with a real charge after the trial renews as usual.
+  const paidId = annualMember(f, 'trial-paid-year@example.com', 'sub_paid_year', {});
+  audit(f, paidId, 'stripe_invoice_paid', at(-352 * DAY), invoicePaid('in_trial2', 'sub_paid_year', 0, 'subscription_create'));
+  audit(f, paidId, 'stripe_invoice_paid', at(-345 * DAY), invoicePaid('in_p1', 'sub_paid_year', 29900, 'subscription_cycle'));
+
+  const dry = run(f, 'send-renewal-reminders.mts', ['--dry-run'], { env: PRICES });
+  assert.equal(dry.status, 0, dry.stderr + dry.stdout);
+  assert.match(dry.stdout, /trial-free-year@example\.com {2}pro\/annual {2}renews \S+ {2}\(free first period: this is their first payment\)$/m);
+  assert.match(dry.stdout, /trial-paid-year@example\.com {2}pro\/annual {2}renews \S+$/m);
+
+  const result = run(f, 'send-renewal-reminders.mts', ['--yes'], stripeAnswers({ moneyBack: false }));
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const email = emailTo(f, 'trial-free-year@example.com');
+  assert.match(email.subject, /^Your free year of ZeroGEX ends on /);
+  assert.match(email.text, /Your first payment, \$299\.00, will be charged automatically then/);
+  assert.doesNotMatch(email.text, /renew|already paid|money-back|refund/i);
+  assert.match(emailTo(f, 'trial-paid-year@example.com').subject, /plan renews on /);
+});
+
 test('a free year whose next invoice is $0 too gets nothing yet, and its latch is left alone', (t) => {
   const f = fixture(t, 'still-free');
   const id = annualMember(f, 'still-free@example.com', 'sub_free_year', FREE_FIRST_YEAR);

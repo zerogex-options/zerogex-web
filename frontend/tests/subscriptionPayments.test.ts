@@ -806,22 +806,76 @@ const THREE_FREE_MONTHS = [
 const NO_IMPORT: Array<{ subscriptionId: string | null; status: string; amountPaid: number }> = [];
 
 test('$0 renewals under a longer free code are not money taken', () => {
-  // The admin pointer moves on each of these, which is why the reminders read
-  // the invoices themselves.
+  // The admin pointer moved on each of these before the webhook learned to
+  // skip them, which is why the reminders read the invoices themselves.
   assert.deepEqual(
     readSubscriptionCharges('sub_free', { invoicePaidMessages: THREE_FREE_MONTHS, importedInvoices: NO_IMPORT }),
-    { charged: false, freeRenewal: true },
+    { charged: false, freeRenewals: 2 },
   );
   // Only the opening invoice so far: one free period, nothing taken.
   assert.deepEqual(
     readSubscriptionCharges('sub_free', { invoicePaidMessages: THREE_FREE_MONTHS.slice(0, 1), importedInvoices: NO_IMPORT }),
-    { charged: false, freeRenewal: false },
+    { charged: false, freeRenewals: 0 },
   );
   // No records at all reads the same way.
   assert.deepEqual(readSubscriptionCharges('sub_free', { invoicePaidMessages: [], importedInvoices: NO_IMPORT }), {
     charged: false,
-    freeRenewal: false,
+    freeRenewals: 0,
   });
+});
+
+test("a trial's first bill a discount covered is a free renewal, and the next real charge its first", () => {
+  // The Basic monthly trial with the refer-a-friend month stacked on it: the
+  // trial opens on a $0 invoice (no free period: the trial reminder's), and
+  // the first bill after it is $0 too. As the webhook writes them, total= last.
+  const trialThenFreeMonth = [
+    invoicePaid({ id: 'in_trial', sub: 'sub_trial', amount: 0, reason: 'subscription_create', total: 0 }),
+    invoicePaid({ id: 'in_m1', sub: 'sub_trial', amount: 0, reason: 'subscription_cycle', total: 0 }),
+  ];
+  assert.deepEqual(
+    readSubscriptionCharges('sub_trial', { invoicePaidMessages: trialThenFreeMonth, importedInvoices: NO_IMPORT }),
+    { charged: false, freeRenewals: 1 },
+  );
+  // A month a banked referral credit paid is free to the member too: nothing
+  // was taken from their card, so the next real charge is still their first.
+  assert.deepEqual(
+    readSubscriptionCharges('sub_trial', {
+      invoicePaidMessages: [
+        trialThenFreeMonth[0],
+        invoicePaid({ id: 'in_m1', sub: 'sub_trial', amount: 0, reason: 'subscription_cycle', total: 3900 }),
+      ],
+      importedInvoices: NO_IMPORT,
+    }),
+    { charged: false, freeRenewals: 1 },
+  );
+  // Just the trial: nothing free yet.
+  assert.deepEqual(
+    readSubscriptionCharges('sub_trial', { invoicePaidMessages: trialThenFreeMonth.slice(0, 1), importedInvoices: NO_IMPORT }),
+    { charged: false, freeRenewals: 0 },
+  );
+});
+
+test('each free renewal is counted once, however many rows record it', () => {
+  // A delivery the webhook retries after a failure writes its row again.
+  const twice = [...THREE_FREE_MONTHS, THREE_FREE_MONTHS[1], THREE_FREE_MONTHS[2]];
+  assert.equal(
+    readSubscriptionCharges('sub_free', { invoicePaidMessages: twice, importedInvoices: NO_IMPORT }).freeRenewals,
+    2,
+  );
+  // A row whose invoice id cannot be read still counts, once per distinct row.
+  const noId = 'paid for sub sub_free amount=0 billing_reason=subscription_cycle period_end=1 price=price_pro';
+  assert.equal(
+    readSubscriptionCharges('sub_free', { invoicePaidMessages: [noId, noId], importedInvoices: NO_IMPORT }).freeRenewals,
+    1,
+  );
+  // A $0 plan change is not a renewal.
+  assert.equal(
+    readSubscriptionCharges('sub_free', {
+      invoicePaidMessages: [invoicePaid({ id: 'in_u', sub: 'sub_free', amount: 0, reason: 'subscription_update' })],
+      importedInvoices: NO_IMPORT,
+    }).freeRenewals,
+    0,
+  );
 });
 
 test('any invoice that took money on the subscription counts, in either record', () => {
@@ -865,7 +919,7 @@ test("another subscription's payments say nothing about this one", () => {
       { subscriptionId: null, status: 'paid', amountPaid: 5900 },
     ],
   };
-  assert.deepEqual(readSubscriptionCharges('sub_free', records), { charged: false, freeRenewal: true });
+  assert.deepEqual(readSubscriptionCharges('sub_free', records), { charged: false, freeRenewals: 2 });
 });
 
 test('an amount that does not parse counts as money taken', () => {

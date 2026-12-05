@@ -16,8 +16,8 @@ import {
 } from './support/busyDb.ts';
 
 // scripts/send-trial-reminders.mts run for real against a copy of the auth
-// schema, for the members whose first billing period was free: a dry run lists
-// them, --render and --yes produce copy that names the charge, the reminder is
+// schema, for the members on a free billing period (the first one, or the
+// first after a trial): a dry run lists them, --render and --yes produce copy that names the charge, the reminder is
 // latched to the subscription so it goes out once, and the trial reminders in
 // the same run are untouched. Resend is replaced by the email-audit stub and
 // Stripe by tests/support/stub-http.mts. Who is due and what the email says
@@ -154,7 +154,7 @@ test('dry run: lists the free-month member, and says why each other free-period 
   assert.match(out, /^Eligible users: +1$/m);
   assert.match(out, /^ {2}- trialing@example\.com: trial ends /m);
 
-  assert.match(out, /^Free period: +1 due \(first real charge after a free first period\)$/m);
+  assert.match(out, /^Free period: +1 due \(first real charge after a free period\)$/m);
   assert.match(out, /^ {2}- free-month@example\.com: free period ends \S+ {2}\[monthly\]$/m);
   for (const email of ['free-quarter', 'paused', 'canceling', 'reminded', 'paid', 'returned']) {
     assert.doesNotMatch(out, new RegExp(`- ${email}@`), `${email} is not listed as due`);
@@ -424,5 +424,163 @@ test('--preview-to with --free-period sends one sample and touches nothing', { s
   assert.equal(result.status, 0, result.stderr + result.stdout);
   assert.deepEqual(sentTo(f), ['me@example.com']);
   assert.equal(emailTo(f, 'me@example.com').subject, 'Your free month of ZeroGEX ends in 2 days');
+  assert.equal(column(f, id, 'free_period_reminder_sent_for'), null);
+});
+
+// ---------------------------------------------------------------------------
+// After a trial: the first bill after it was $0
+// ---------------------------------------------------------------------------
+
+// A Basic monthly member who started on the trial and whose first bill after it
+// a discount covered: the refer-a-friend month stacked onto the trial, or a
+// 100%-off code typed at checkout with a trial. No column marks the free month;
+// the webhook's stripe_invoice_paid rows do: the trial's $0 opening invoice,
+// then `freeRenewals` $0 renewals, the last of them a month ago. The first real
+// charge is due in 48 hours. On sub_free, so Stripe answers as stripeAnswers
+// says.
+function trialFreeMonthMember(
+  f: Fixture,
+  email: string,
+  opts: { freeRenewals?: number; columns?: Record<string, string | number | null> } = {},
+): string {
+  const { freeRenewals = 1, columns = {} } = opts;
+  const subscription = String(columns.stripe_subscription_id ?? 'sub_free');
+  const id = member(f, email, {
+    tier: 'basic',
+    subscription_status: 'active',
+    stripe_customer_id: subscription.replace(/^sub_/, 'cus_'),
+    stripe_subscription_id: subscription,
+    stripe_price_id: 'price_basic_monthly',
+    current_period_end: at(48 * HOUR),
+    created_at: at(-(7 + 30 * freeRenewals) * DAY),
+    ...columns,
+  });
+  const trialStart = -(7 + 30 * freeRenewals) * DAY;
+  audit(f, id, 'stripe_invoice_paid', at(trialStart), `${invoicePaid(`in_${id}_trial`, subscription, 0, 'subscription_create')} total=0`);
+  for (let n = 1; n <= freeRenewals; n++) {
+    audit(
+      f,
+      id,
+      'stripe_invoice_paid',
+      at(trialStart + (7 + 30 * (n - 1)) * DAY),
+      `${invoicePaid(`in_${id}_m${n}`, subscription, 0, 'subscription_cycle')} total=0`,
+    );
+  }
+  return id;
+}
+
+test('after a trial whose first month was free: listed, reminded once before the first real charge', { skip: sqlite3Missing }, (t) => {
+  const f = fixture(t, 'trial-free-month');
+  const trialId = trialer(f);
+  const id = trialFreeMonthMember(f, 'referred@example.com');
+  // Not in this group, and not listed at all: a trial that converted with a
+  // real charge, one with no payment records, and one whose free month has
+  // since been paid for.
+  const converted = member(f, 'converted@example.com', {
+    tier: 'basic',
+    subscription_status: 'active',
+    stripe_subscription_id: 'sub_converted',
+    stripe_price_id: 'price_basic_monthly',
+    current_period_end: at(48 * HOUR),
+  });
+  audit(f, converted, 'stripe_invoice_paid', at(-37 * DAY), invoicePaid('in_c0', 'sub_converted', 0, 'subscription_create'));
+  audit(f, converted, 'stripe_invoice_paid', at(-30 * DAY), invoicePaid('in_c1', 'sub_converted', 3900, 'subscription_cycle'));
+  member(f, 'unrecorded@example.com', {
+    tier: 'basic',
+    subscription_status: 'active',
+    stripe_subscription_id: 'sub_unrecorded',
+    stripe_price_id: 'price_basic_monthly',
+    current_period_end: at(48 * HOUR),
+  });
+  const paidSince = trialFreeMonthMember(f, 'paid-since@example.com', { columns: { stripe_subscription_id: 'sub_paid_since' } });
+  audit(f, paidSince, 'stripe_invoice_paid', at(-DAY), invoicePaid('in_ps2', 'sub_paid_since', 3900, 'subscription_cycle'));
+
+  const dry = run(f, 'send-trial-reminders.mts', ['--dry-run'], { env: PRICES });
+  assert.equal(dry.status, 0, dry.stderr + dry.stdout);
+  assert.match(dry.stdout, /^Eligible users: +1$/m, 'the trial group reads exactly as before');
+  assert.match(dry.stdout, /^Free period: +1 due \(first real charge after a free period\)$/m);
+  assert.match(dry.stdout, /^ {2}- referred@example\.com: free period ends \S+ {2}\[monthly, free after the trial\]$/m);
+  for (const email of ['converted', 'unrecorded', 'paid-since']) {
+    assert.doesNotMatch(dry.stdout, new RegExp(`${email}@`), `${email} is an ordinary paying member`);
+  }
+  assert.doesNotMatch(dry.stdout, /not sent/, 'nobody else in the window joins the group');
+
+  // Basic monthly at $39, and a trial is never sold under the guarantee.
+  const first = run(f, 'send-trial-reminders.mts', ['--yes'], stripeAnswers({ amountDue: 3900, moneyBack: false }));
+  assert.equal(first.status, 0, first.stderr + first.stdout);
+  assert.match(first.stdout, /^Done\. 2 sent, 0 failed\.$/m);
+  assert.deepEqual(sentTo(f), ['trialing@example.com', 'referred@example.com']);
+  assert.ok(column(f, trialId, 'trial_reminder_email_sent_at'), 'the trial reminder went out as before');
+
+  const email = emailTo(f, 'referred@example.com');
+  assert.equal(email.subject, 'Your free month of ZeroGEX ends in 2 days');
+  assert.match(email.text, /the free month on your ZeroGEX subscription ends on .*\. Your first payment will be charged automatically then, unless you cancel before that\./);
+  assert.match(email.text, /Your paid subscription will begin at \$39\.00\/month using your Visa card ending in 4242\./);
+  assert.match(email.text, /Cancel subscription link on your account page \(https:\/\/zerogex\.test\/account\) and you won't be charged\./);
+  assert.doesNotMatch(email.text, /money-back|refund/i);
+  assert.doesNotMatch(email.text, /trial/i);
+
+  assert.equal(column(f, id, 'free_period_reminder_sent_for'), 'sub_free', 'latched to the subscription');
+  const auditRow = f.db
+    .prepare("SELECT message FROM audit_events WHERE type = 'free_period_reminder_email_sent' AND user_id = ?")
+    .get(id) as { message: string };
+  assert.match(auditRow.message, /subscription=sub_free; current_period_end=\S+; charge=\$39\.00\/month; free after the trial$/);
+  for (const other of [converted, paidSince]) {
+    assert.equal(column(f, other, 'free_period_reminder_sent_for'), null);
+  }
+
+  const second = run(f, 'send-trial-reminders.mts', ['--yes'], stripeAnswers({ amountDue: 3900, moneyBack: false }));
+  assert.equal(second.status, 0, second.stderr + second.stdout);
+  assert.match(second.stdout, /\(1 not sent: already reminded for this subscription\)/);
+  assert.deepEqual(sentTo(f), ['trialing@example.com', 'referred@example.com'], 'nobody emailed twice');
+});
+
+test('a longer free code typed with a trial: "free period", and only before the bill that is real', { skip: sqlite3Missing }, (t) => {
+  const f = fixture(t, 'trial-several-free');
+  const id = trialFreeMonthMember(f, 'three-free@example.com', { freeRenewals: 3 });
+
+  const dry = run(f, 'send-trial-reminders.mts', ['--dry-run'], { env: PRICES });
+  assert.equal(dry.status, 0, dry.stderr + dry.stdout);
+  assert.match(
+    dry.stdout,
+    /^ {2}- three-free@example\.com: free period ends \S+ {2}\[monthly, free after the trial, several periods free\]$/m,
+  );
+
+  // The code covers the next month too: nothing is charged, nothing is said.
+  const early = run(f, 'send-trial-reminders.mts', ['--yes'], stripeAnswers({ amountDue: 0, moneyBack: false }));
+  assert.equal(early.status, 0, early.stderr + early.stdout);
+  assert.match(early.stdout, /SKIP three-free@example\.com: the next invoice is \$0/);
+  assert.deepEqual(sentTo(f), []);
+  assert.equal(column(f, id, 'free_period_reminder_sent_for'), null);
+
+  const due = run(f, 'send-trial-reminders.mts', ['--yes'], stripeAnswers({ amountDue: 3900, moneyBack: false }));
+  assert.equal(due.status, 0, due.stderr + due.stdout);
+  const email = emailTo(f, 'three-free@example.com');
+  assert.equal(email.subject, 'Your free period on ZeroGEX ends in 2 days');
+  assert.doesNotMatch(email.text, /free month|trial/i);
+  assert.equal(column(f, id, 'free_period_reminder_sent_for'), 'sub_free');
+  const auditRow = f.db
+    .prepare("SELECT message FROM audit_events WHERE type = 'free_period_reminder_email_sent' AND user_id = ?")
+    .get(id) as { message: string };
+  assert.match(auditRow.message, /; free after the trial; several periods free$/);
+});
+
+test('--render a member in their free month after a trial shows the free-month reminder', { skip: sqlite3Missing }, (t) => {
+  const f = fixture(t, 'render-trial-free-month');
+  const id = trialFreeMonthMember(f, 'referred@example.com');
+
+  const result = run(
+    f,
+    'send-trial-reminders.mts',
+    ['--render', 'referred@example.com', '--out', dir],
+    stripeAnswers({ amountDue: 3900, moneyBack: false }),
+  );
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.match(result.stdout, /Rendered free-period reminder for referred@example\.com/);
+  assert.match(result.stdout, /^Free so far: +the first billing period after the trial$/m);
+  assert.match(result.stdout, /^Timer sends: +yes, if it ran now \(the charge is 36 to 51 hours away\)$/m);
+  assert.match(result.stdout, /^Subject: +Your free month of ZeroGEX ends in 2 days$/m);
+  assert.match(result.stdout, /^Money-back: +not mentioned$/m);
+  assert.deepEqual(sentTo(f), []);
   assert.equal(column(f, id, 'free_period_reminder_sent_for'), null);
 });
