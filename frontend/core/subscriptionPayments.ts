@@ -122,6 +122,28 @@ export function isNothingOwedInvoice(input: {
 }
 
 /**
+ * What paid a paid invoice that took no money, for the email that tells the
+ * member so (the trial-conversion confirmation, core/mailer.ts
+ * buildTrialConvertedEmail):
+ *   - 'discount': a discount took the total to $0 or below (isNothingOwedInvoice),
+ *     such as the refer-a-friend first month free or a 100%-off promotion code.
+ *     Nothing was bought, and any account credit is still there.
+ *   - 'credit': the bill kept its price and the customer balance paid it, such as
+ *     a referral reward or a gifted month (core/referrals.ts, core/giftMonth.ts).
+ *     A total that is missing reads as this one, which is how every $0
+ *     invoice was worded before discounts were told apart.
+ * Null when money was taken, or when the amount paid is missing: the email then
+ * words it as a charge, as it always has.
+ */
+export function invoiceCoveredBy(input: {
+  amountPaid: number | null | undefined;
+  total: number | null | undefined;
+}): 'discount' | 'credit' | null {
+  if (input.amountPaid !== 0) return null;
+  return isNothingOwedInvoice(input) ? 'discount' : 'credit';
+}
+
+/**
  * Whether one audit row proves something was BOUGHT on the subscription it
  * names: isSubscriptionPaymentEvidence, less a paid invoice a discount covered
  * in full (isNothingOwedInvoice). That is the line the webhook draws before it

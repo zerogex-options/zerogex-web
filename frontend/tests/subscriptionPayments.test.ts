@@ -6,6 +6,7 @@ import {
   acceptsSubscriptionPaymentStamp,
   freeFirstPeriodsFromAudit,
   hasPaidInvoiceAfterOpening,
+  invoiceCoveredBy,
   isFreeFirstPeriodInvoice,
   isNothingOwedInvoice,
   isPaidUpFrontSignup,
@@ -137,6 +138,27 @@ test('money taken always counts, and a missing total reads as owed', () => {
   }
   for (const amountPaid of [null, undefined]) {
     assert.equal(isNothingOwedInvoice({ amountPaid, total: 0 }), false, `amountPaid=${amountPaid}`);
+  }
+});
+
+// The trial-conversion confirmation words a $0 bill by what covered it.
+test('a $0 bill names what covered it: a discount, or account credit', () => {
+  assert.equal(invoiceCoveredBy({ amountPaid: 0, total: 0 }), 'discount', 'the referral month after a trial');
+  assert.equal(invoiceCoveredBy({ amountPaid: 0, total: -400 }), 'discount', 'below zero');
+  assert.equal(invoiceCoveredBy({ amountPaid: 0, total: 1900 }), 'credit', 'paid from the customer balance');
+  assert.equal(invoiceCoveredBy({ amountPaid: 0, total: 950 }), 'credit', 'credit paying what a discount left');
+  // A total Stripe did not send reads as credit: how every $0 bill was worded
+  // before discounts were told apart.
+  for (const total of [null, undefined, Number.NaN]) {
+    assert.equal(invoiceCoveredBy({ amountPaid: 0, total }), 'credit', `total=${total}`);
+  }
+});
+
+test('a bill that took money, or cannot say, is worded as a charge', () => {
+  assert.equal(invoiceCoveredBy({ amountPaid: 1900, total: 1900 }), null);
+  assert.equal(invoiceCoveredBy({ amountPaid: 1900, total: 0 }), null, 'whatever the total says');
+  for (const amountPaid of [null, undefined]) {
+    assert.equal(invoiceCoveredBy({ amountPaid, total: 0 }), null, `amountPaid=${amountPaid}`);
   }
 });
 
@@ -370,6 +392,24 @@ test('the webhook leaves a discount-covered invoice out before stamping anything
   ]) {
     assert.ok(skipEnd < at(write), `${write} comes after the skip`);
   }
+});
+
+test('the trial-conversion confirmation words a $0 bill by what covered it', () => {
+  // maybeSendTrialConvertedEmail can't run here (database + Stripe), so pin the
+  // one input this rule feeds: the email is told discount or credit from the
+  // invoice's own total, never from amount_paid alone.
+  const src = webhookRoute();
+  const start = src.indexOf('async function maybeSendTrialConvertedEmail(');
+  assert.ok(start >= 0, 'maybeSendTrialConvertedEmail is in the route');
+  const body = src.slice(start, src.indexOf('\n}\n', start));
+  const send = body.indexOf('await sendTrialConvertedEmail(user.email, {');
+  assert.ok(send >= 0, 'it sends the confirmation');
+  const args = body.slice(send, body.indexOf('\n    });', send));
+  assert.match(
+    args,
+    /\n\s*coveredBy: invoiceCoveredBy\(\{ amountPaid: invoice\.amount_paid, total: invoice\.total \}\),\n/,
+  );
+  assert.doesNotMatch(args, /fullyCredited/);
 });
 
 test('the webhook marks a free period only through the rule, with the member as they are now', () => {

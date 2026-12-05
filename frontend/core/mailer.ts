@@ -2451,12 +2451,22 @@ export type TrialConvertedEmailOptions = {
   // ISO instant of the next renewal charge (the conversion invoice's period
   // end). Omitted from the copy when null rather than hedged.
   nextChargeIso?: string | null;
-  // True when the conversion invoice settled at zero — an account credit (a
-  // banked referral free month, most often) covered the first period in full.
-  // The copy then confirms the membership WITHOUT claiming a payment was
-  // taken, which would be a false statement on the one email whose whole job
-  // is being accurate about money.
-  fullyCredited?: boolean;
+  // What paid the conversion invoice when it took no money (invoiceCoveredBy in
+  // core/subscriptionPayments.ts). The copy then confirms the membership
+  // WITHOUT claiming a payment was taken, which would be a false statement on
+  // the one email whose whole job is being accurate about money, and names
+  // what covered the bill:
+  //   - 'credit': account credit paid it (a referral reward, or a gifted month).
+  //   - 'discount': a discount took it to $0 (the refer-a-friend first month free
+  //     stacked onto the trial, or a 100%-off promotion code). No credit was
+  //     used, so the email must not say one was. Nothing has been paid yet
+  //     either, and the next bill may be $0 too (a code 100% off for several
+  //     months), so instead of a next-charge date it says when the plan renews
+  //     and that another email comes before the first payment (the free-period
+  //     reminder, or the renewal reminder on a quarterly or annual plan), as the
+  //     trial reminder told them.
+  // Null or omitted: money was taken.
+  coveredBy?: 'discount' | 'credit' | null;
   // True when the member had ALREADY canceled by the time this conversion
   // charge settled — they clicked cancel inside the window between trial end
   // and Stripe finalizing the draft cycle invoice (~1h), so the charge still
@@ -2510,10 +2520,13 @@ export function buildTrialConvertedEmail(opts?: TrialConvertedEmailOptions): {
       ? `the first payment went through on ${cardPhrase}`
       : 'the first payment went through';
 
-  const openerSentence = opts?.fullyCredited
+  // A bill that took no money names what covered it (see `coveredBy`).
+  const coveredBy = opts?.coveredBy ?? null;
+  const coveredByPhrase = coveredBy === 'discount' ? 'your discount' : 'a credit on your account';
+  const openerSentence = coveredBy
     ? alreadyCanceled
-      ? 'Your free trial ran to the end of its term, and a credit on your account covered this final period in full\u00a0- so there was nothing to pay.'
-      : 'Your free trial just wrapped up and your membership rolled straight on\u00a0- a credit on your account covered this first period in full, so there was nothing to pay.'
+      ? `Your free trial ran to the end of its term, and ${coveredByPhrase} covered this final period in full\u00a0- so there was nothing to pay.`
+      : `Your free trial just wrapped up and your membership rolled straight on\u00a0- ${coveredByPhrase} covered this first period in full, so there was nothing to pay.`
     : alreadyCanceled
       ? `Your free trial ran to the end of its term, so ${chargeClause}.`
       : `Your free trial just wrapped up and ${chargeClause}. You're now a full ZeroGEX member.`;
@@ -2527,13 +2540,22 @@ export function buildTrialConvertedEmail(opts?: TrialConvertedEmailOptions): {
   // day access ends. The "nothing renews" half is stated even when the date is
   // missing — it is the correction that matters most to someone who just
   // watched a charge land after they canceled.
+  //
+  // After a discount covered the bill, the period end is when the plan renews,
+  // not necessarily when money is next taken: a code 100% off for several
+  // months makes that bill $0 too. So it is not called a charge, and the email
+  // says another one comes before the first payment, as the trial reminder did.
   const nextChargeSentence = alreadyCanceled
     ? opts?.nextChargeIso
       ? `Your access stays on until ${formatTrialEndDate(opts.nextChargeIso)}, and the subscription ends there. There is no next charge and nothing renews.`
       : 'Your access stays on until the end of this billing period, and the subscription ends there. There is no next charge and nothing renews.'
-    : opts?.nextChargeIso
-      ? `Your next charge is on ${formatTrialEndDate(opts.nextChargeIso)}, and it renews automatically from there until you cancel.`
-      : null;
+    : coveredBy === 'discount'
+      ? opts?.nextChargeIso
+        ? `Your plan renews on ${formatTrialEndDate(opts.nextChargeIso)}, and keeps renewing automatically until you cancel. I'll email you again before your first payment.`
+        : "Your plan renews automatically until you cancel. I'll email you again before your first payment."
+      : opts?.nextChargeIso
+        ? `Your next charge is on ${formatTrialEndDate(opts.nextChargeIso)}, and it renews automatically from there until you cancel.`
+        : null;
 
   const manageSentenceText = alreadyCanceled
     ? `Your invoices and receipts stay on your account page for as long as you need them: ${accountUrl}`
@@ -2545,10 +2567,15 @@ export function buildTrialConvertedEmail(opts?: TrialConvertedEmailOptions): {
 
   // The reply invitation is the whole dispute-deflection budget of this email.
   // For someone who just watched a charge land after canceling it is the most
-  // important line in it, so it asks directly rather than hedging.
+  // important line in it, so it asks directly rather than hedging. After a
+  // discount covered the bill there was no charge, so it does not mention one.
   const questionsSentence = alreadyCanceled
-    ? 'If this charge is not what you expected, just reply to this email\u00a0- I read every one, and I would much rather sort it out with you directly.'
-    : "If anything about this charge looks off, or you have a question about your plan, just reply to this email\u00a0- I read every one and I'm happy to sort it out.";
+    ? coveredBy === 'discount'
+      ? 'If anything here is not what you expected, just reply to this email\u00a0- I read every one, and I would much rather sort it out with you directly.'
+      : 'If this charge is not what you expected, just reply to this email\u00a0- I read every one, and I would much rather sort it out with you directly.'
+    : coveredBy === 'discount'
+      ? "If anything here looks off, or you have a question about your plan, just reply to this email\u00a0- I read every one and I'm happy to sort it out."
+      : "If anything about this charge looks off, or you have a question about your plan, just reply to this email\u00a0- I read every one and I'm happy to sort it out.";
 
   const text = [
     'Hello,',

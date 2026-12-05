@@ -356,7 +356,7 @@ auth/transactional emails, TradeWorkz alerts and wall alerts.
   `make trial-reminders PREVIEW_TO=<you> FREE_PERIOD=1`. Locked down in
   `tests/freePeriodReminder.test.ts`.
 
-**Trial-conversion confirmation** — `sendTrialConvertedEmail(to, { amountFormatted?, cardBrand?, cardLast4?, nextChargeIso?, fullyCredited? })`
+**Trial-conversion confirmation** — `sendTrialConvertedEmail(to, { amountFormatted?, cardBrand?, cardLast4?, nextChargeIso?, coveredBy? })`
 - **Subject:** `Your ZeroGEX trial just became a full membership`
 - Fired from the Stripe webhook's `invoice.paid` when a trial's **first real charge
   clears** — the success bookend to `sendTrialConversionFailedEmail`. Names what was
@@ -364,8 +364,20 @@ auth/transactional emails, TradeWorkz alerts and wall alerts.
   the card it came off, the next charge date, and the account page for invoices /
   card / cancel. Deliberately short: the start-here guidance shipped with the trial
   welcome and the billing mechanics with the 48h reminder, so this only confirms the
-  charge. `fullyCredited` (a $0 conversion invoice, i.e. a banked referral month
-  covered it) switches the copy so it never claims a payment was taken. FOH footer.
+  charge. FOH footer. `coveredBy` is set when the conversion invoice took no money,
+  and the copy then never claims a payment was taken. It says what covered the
+  bill, read off the invoice's `total` (`invoiceCoveredBy` in
+  `core/subscriptionPayments.ts`):
+  - `'credit'`: account credit paid it (a referral reward, a gifted month). The
+    email says a credit on the account covered the first period and dates the next
+    charge.
+  - `'discount'`: a discount took it to $0 (the refer-a-friend first month free on
+    the Basic monthly trial, a 100%-off code typed with a trial). The email says the
+    discount covered the first period and never mentions credit or a charge. It
+    gives the date the plan renews, not a next-charge date, because a code 100% off
+    for several months makes that bill $0 too. It also says another email comes
+    before the first payment (the free-period reminder, or the renewal reminder on a
+    quarterly or annual plan), as the trial reminder told them.
 - Pure builder `buildTrialConvertedEmail` + thin sender, locked down in
   `tests/trialConverted.test.ts`.
 

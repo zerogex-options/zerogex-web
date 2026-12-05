@@ -63,13 +63,70 @@ test('a fully credited conversion never claims a payment was taken', () => {
     amountFormatted: '$0.00',
     cardBrand: 'Visa',
     cardLast4: '4242',
-    fullyCredited: true,
+    coveredBy: 'credit',
   });
 
   assert.doesNotMatch(text, /payment went through/);
   assert.doesNotMatch(html, /payment went through/);
   assert.match(text, /credit on your account covered this first period in full/);
   assert.match(text, /nothing to pay/);
+});
+
+// The other $0 conversion: a discount took the bill to nothing. The
+// refer-a-friend first month free lands on the invoice that ends the Basic
+// monthly trial, and a 100%-off code typed with a trial does the same. No
+// credit paid anything, so saying one did is as false as saying a payment went
+// through.
+const NEXT_RENEWAL = NEXT_CHARGE;
+
+test('a conversion a discount covered says so, never that a credit paid it', () => {
+  const { subject, text, html } = buildTrialConvertedEmail({
+    amountFormatted: '$0.00',
+    cardBrand: 'Visa',
+    cardLast4: '4242',
+    nextChargeIso: NEXT_RENEWAL,
+    coveredBy: 'discount',
+  });
+
+  assert.equal(subject, 'Your ZeroGEX trial just became a full membership');
+  for (const body of [text, html]) {
+    assert.match(body, /your discount covered this first period in full, so there was nothing to pay/);
+    assert.doesNotMatch(body, /credit/i);
+    assert.doesNotMatch(body, /payment went through/);
+    // Nothing was charged, so there is no charge to ask about.
+    assert.doesNotMatch(body, /this charge/);
+    assert.doesNotMatch(body, /card ending in/);
+  }
+  assert.match(text, /If anything here looks off/);
+});
+
+test('after a discount, the period end is when the plan renews, not a charge date', () => {
+  // A code 100% off for several months makes that next bill $0 too, so the
+  // email may not call it a charge. It says what the trial reminder said: the
+  // first payment comes with an email before it.
+  const withDate = buildTrialConvertedEmail({ nextChargeIso: NEXT_RENEWAL, coveredBy: 'discount' });
+  for (const body of [withDate.text, withDate.html]) {
+    assert.match(body, /Your plan renews on September 14, 2026, and keeps renewing automatically until you cancel/);
+    assert.match(body, /I(?:'|&#39;)ll email you again before your first payment/);
+    assert.doesNotMatch(body, /next charge/);
+  }
+
+  // Without the date the renewal and the email before the first payment still
+  // stand: neither depends on it.
+  const withoutDate = buildTrialConvertedEmail({ coveredBy: 'discount' });
+  for (const body of [withoutDate.text, withoutDate.html]) {
+    assert.match(body, /Your plan renews automatically until you cancel/);
+    assert.match(body, /I(?:'|&#39;)ll email you again before your first payment/);
+    assert.doesNotMatch(body, /next charge/);
+  }
+});
+
+test('a credit-paid conversion still dates the next charge', () => {
+  const { text } = buildTrialConvertedEmail({ nextChargeIso: NEXT_CHARGE, coveredBy: 'credit' });
+
+  assert.match(text, /Your next charge is on September 14, 2026/);
+  assert.doesNotMatch(text, /before your first payment/);
+  assert.doesNotMatch(text, /discount/);
 });
 
 test('the next charge date renders in ET, and is omitted rather than hedged', () => {
@@ -174,15 +231,37 @@ test('the "nothing renews" correction survives a missing period end', () => {
 test('a canceled member whose final period was fully credited is told the truth', () => {
   const { text } = buildTrialConvertedEmail({
     amountFormatted: '$0.00',
-    fullyCredited: true,
+    coveredBy: 'credit',
     nextChargeIso: ACCESS_END,
     alreadyCanceled: true,
   });
 
   assert.doesNotMatch(text, /payment went through/);
-  assert.match(text, /covered this final period in full/);
+  assert.match(text, /a credit on your account covered this final period in full/);
   assert.match(text, /nothing to pay/);
   assert.match(text, /no next charge and nothing renews/);
+});
+
+test('a canceled member whose final period a discount covered is told the truth', () => {
+  const { text, html } = buildTrialConvertedEmail({
+    amountFormatted: '$0.00',
+    coveredBy: 'discount',
+    nextChargeIso: ACCESS_END,
+    alreadyCanceled: true,
+  });
+
+  for (const body of [text, html]) {
+    assert.match(body, /your discount covered this final period in full/);
+    assert.match(body, /nothing to pay/);
+    assert.doesNotMatch(body, /credit/i);
+    assert.doesNotMatch(body, /payment went through/);
+    assert.doesNotMatch(body, /this charge/);
+    // Canceled: nothing renews, so no first payment is coming to email about.
+    assert.match(body, /no next charge and nothing renews/);
+    assert.doesNotMatch(body, /renews automatically|keeps renewing/);
+    assert.doesNotMatch(body, /before your first payment/);
+  }
+  assert.match(text, /If anything here is not what you expected/);
 });
 
 test('a continuing member is completely unaffected by the cancel branch', () => {

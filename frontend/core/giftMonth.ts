@@ -7,7 +7,8 @@
 // as the referral reward (monthlyValueFromSubscription + creditCustomerBalance
 // in core/referrals.ts): the subscription's status, plan and billing date are
 // untouched, and the Stripe webhook already treats a renewal settled at zero by
-// credit as paid (app/api/webhooks/stripe/route.ts, `fullyCredited`).
+// credit as paid (isNothingOwedInvoice in core/subscriptionPayments.ts, which
+// tells it from one a discount covered).
 //
 // The sign is the one thing that must never be wrong: a NEGATIVE balance
 // transaction is a credit, a positive one is a debit that Stripe adds to the

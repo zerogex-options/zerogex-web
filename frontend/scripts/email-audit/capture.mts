@@ -192,7 +192,8 @@ const JOBS: Array<{ id: string; variant: string; run: () => Promise<Sent> }> = [
   { id: 'trial-reminder', variant: 'no card on file (no-card trial)', run: () => capture(() => M.sendTrialReminderEmail(TO, { trialEndIso: TRIAL_END, billing: { chargeLabel: '$39.00/month' }, noCard: { addCardUrl: 'https://zerogex.io/account?add_card=1' } })) },
   { id: 'trial-reminder', variant: 'first bill after the trial is $0 (free month after the trial)', run: () => capture(() => M.sendTrialReminderEmail(TO, { trialEndIso: TRIAL_END, firstPeriodFree: { cadence: 'monthly' } })) },
   { id: 'trial-converted', variant: 'charged', run: () => capture(() => M.sendTrialConvertedEmail(TO, { amountFormatted: '$59.00', cardBrand: 'Visa', cardLast4: '4242', nextChargeIso: PERIOD_END })) },
-  { id: 'trial-converted', variant: 'fully credited ($0 invoice)', run: () => capture(() => M.sendTrialConvertedEmail(TO, { amountFormatted: '$0.00', cardBrand: 'Visa', cardLast4: '4242', nextChargeIso: PERIOD_END, fullyCredited: true })) },
+  { id: 'trial-converted', variant: 'paid from account credit ($0 invoice)', run: () => capture(() => M.sendTrialConvertedEmail(TO, { amountFormatted: '$0.00', cardBrand: 'Visa', cardLast4: '4242', nextChargeIso: PERIOD_END, coveredBy: 'credit' })) },
+  { id: 'trial-converted', variant: 'covered by a discount ($0 invoice: the referral month, a 100%-off code)', run: () => capture(() => M.sendTrialConvertedEmail(TO, { amountFormatted: '$0.00', cardBrand: 'Visa', cardLast4: '4242', nextChargeIso: PERIOD_END, coveredBy: 'discount' })) },
   { id: 'trial-conversion-failed', variant: 'default', run: () => capture(() => M.sendTrialConversionFailedEmail(TO, { amountFormatted: '$59.00', cardBrand: 'Visa', cardLast4: '4242', nextAttemptIso: NEXT_ATTEMPT, graceUntilIso: GRACE_UNTIL })) },
 
   // --- billing / dunning ----------------------------------------------------

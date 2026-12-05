@@ -97,6 +97,7 @@ import { subscriptionPaidAt } from '@/core/subscriberBucket';
 import {
   acceptsSubscriptionPaymentStamp,
   hasPaidInvoiceAfterOpening,
+  invoiceCoveredBy,
   isFreeFirstPeriodInvoice,
   isNothingOwedInvoice,
   startsFreePeriodBeforeFirstPayment,
@@ -2204,10 +2205,12 @@ async function maybeSendTrialConvertedEmail(
       cardLast4: card?.last4 ?? null,
       nextChargeIso:
         periodEndUnix != null ? new Date(periodEndUnix * 1000).toISOString() : null,
-      // A conversion invoice that settled at zero was covered by account credit
-      // (a banked referral free month). The copy must not claim a payment was
-      // taken when none was.
-      fullyCredited: invoice.amount_paid === 0,
+      // A conversion invoice that took no money names what covered it: a
+      // discount that took it to $0 (the refer-a-friend first month free, a
+      // 100%-off code) or account credit that paid it (a referral reward). The
+      // copy must not claim a payment was taken when none was, nor a credit
+      // used when a discount covered the bill.
+      coveredBy: invoiceCoveredBy({ amountPaid: invoice.amount_paid, total: invoice.total }),
       // Read off the subscription we just retrieved from Stripe — authoritative
       // and current as of this send, so it cannot lose the race against
       // customer.subscription.updated the way the local mirror would. A member

@@ -128,7 +128,7 @@ export const CATALOG = {
     latch: 'trial_converted_email_sent_at — never cleared',
     optOut: 'None (receipt)', foh: true,
     source: 'core/mailer.ts:1853 · app/api/webhooks/stripe/route.ts:1504',
-    notes: 'The conversion predicate is what keeps this off ordinary renewals — invoice.paid fires on every cycle.',
+    notes: "The conversion predicate is what keeps this off ordinary renewals — invoice.paid fires on every cycle. When the conversion invoice took no money, it never says a payment went through, and it says what covered the bill, read off the invoice's total: account credit (a referral reward, a gifted month), or a discount (the refer-a-friend first month free on the Basic monthly trial, a 100%-off code typed with a trial). After a discount it never mentions credit or a charge, gives the date the plan renews rather than a next-charge date (a longer 100%-off code makes that bill $0 too), and says another email comes before the first payment, as the trial reminder did.",
   },
   'trial-conversion-failed': {
     group: 'trial', title: 'Trial conversion declined', channel: 'member', autoSends: true,
