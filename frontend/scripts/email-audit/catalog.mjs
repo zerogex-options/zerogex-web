@@ -175,6 +175,17 @@ export const CATALOG = {
     source: 'core/mailer.ts:1996 · app/api/webhooks/stripe/route.ts:1083',
     notes: 'Only fires after a real failure — never on an ordinary renewal.',
   },
+  'free-period-reminder': {
+    group: 'billing', title: 'First-charge reminder after a free first month', channel: 'member', autoSends: true,
+    trigger: 'systemd timer', triggerDetail: 'zerogex-web-trial-reminders.timer → make trial-reminders YES=1 (same run as the trial reminder)',
+    when: '48 hours BEFORE the first real charge on a plan whose first period a discount made free. Same window and sweep as the trial reminder.',
+    cadence: 'Timer: 00/6:15 UTC (every 6h, +0–5m jitter)',
+    cohort: "subscription_status='active', free_first_period_subscription_id = stripe_subscription_id with nothing paid on it yet, not paused, cancel_at_period_end=0, a monthly (or unrecognized) price, current_period_end within the trial reminder's window, not deleted",
+    latch: 'free_period_reminder_sent_for — the subscription id it went out for, so it is once per free period and a member back on a new free subscription is eligible again',
+    optOut: 'None (billing notice — sends regardless of marketing opt-out)', foh: false,
+    source: 'core/mailer.ts buildFreePeriodReminderEmail · core/freePeriodReminder.ts · scripts/send-trial-reminders.mts',
+    notes: "For the refer-a-friend free month and 100%-off promo codes: Stripe calls those subscriptions active from day one, so the trial reminder never sees them. Quotes the amount and card live from Stripe's upcoming invoice; a $0 next invoice sends nothing. Quarterly and annual plans are left to the renewal reminder, which already gives 7 or 30 days' notice of the same charge. States the 7-day money-back guarantee only when the subscription was sold under it (money_back=1 in its Stripe metadata). Carries no discount.",
+  },
   'renewal-reminder': {
     group: 'billing', title: 'Renewal reminder (quarterly / annual)', channel: 'member', autoSends: true,
     trigger: 'systemd timer', triggerDetail: 'zerogex-web-renewal-reminders.timer → make renewal-reminders YES=1',

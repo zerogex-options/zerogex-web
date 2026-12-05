@@ -37,6 +37,29 @@
 //   - Resend email via core/mailer.ts sendTrialReminderEmail().
 //   - Stamps users.trial_reminder_email_sent_at = now.
 //   - Writes a `trial_reminder_email_sent` row into audit_events.
+//
+// THE SAME NOTICE AFTER A FREE FIRST PERIOD. A plan paid up front whose first
+// period a discount covered (the refer-a-friend first month free, a 100%-off
+// promotion code) opens `active` on a $0 invoice with no trial, so the query
+// above never sees it, yet its first real charge comes the same way a trial's
+// does: automatically, a period after a $0 signup. Those members get their own
+// email (core/mailer.ts buildFreePeriodReminderEmail) from this job, in this
+// window, with the charge and the payment method resolved exactly as above.
+// Who is due is core/freePeriodReminder.ts: an unpaid free first period, still
+// going to be charged, on a plan the renewal reminder does not already cover
+// (quarterly and annual get that one 7 or 30 days ahead), not yet reminded for
+// this subscription. Its latch is users.free_period_reminder_sent_for (the
+// subscription id), its audit row `free_period_reminder_email_sent`. It is a
+// billing notice like the trial reminder, so it sends regardless of the
+// marketing opt-out, and it carries no offer. Members whose next invoice Stripe
+// shows as $0 are skipped unmarked: nothing will be charged yet.
+//
+// Why here rather than a job of its own: same window, same timer, same Stripe
+// lookups (the exact charge, the Link/wallet handling, the statement
+// descriptor), and nothing new to install on the server. The two groups cannot
+// overlap ('trialing' against 'active'), each has its own latch, and the trial
+// reminders go out first, so a problem with the free-period group cannot hold
+// them up.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -45,7 +68,19 @@ import crypto from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 
 import Stripe from 'stripe';
-import { buildTrialReminderEmail, sendTrialReminderEmail } from '../core/mailer.ts';
+import {
+  buildFreePeriodReminderEmail,
+  buildTrialReminderEmail,
+  sendFreePeriodReminderEmail,
+  sendTrialReminderEmail,
+} from '../core/mailer.ts';
+import {
+  FREE_PERIOD_REMINDER_SKIP_LABELS,
+  freePeriodReminderSkip,
+  type FreePeriodReminderSkip,
+} from '../core/freePeriodReminder.ts';
+import { inUnpaidFreeFirstPeriod } from '../core/subscriberBucket.ts';
+import type { BillingCadence } from '../core/billingPlans.ts';
 import { formatCardBrand } from '../core/stripeCard.ts';
 import { previewNextInvoice } from '../core/stripeInvoicePreview.ts';
 import {
@@ -83,6 +118,8 @@ type Args = {
   out: string | null;
   // With --preview-to: send the no-card variant (core/noCardTrial.ts) instead.
   noCard: boolean;
+  // With --preview-to: send the free-period reminder instead.
+  freePeriod: boolean;
 };
 
 function parseEnvFile(filePath: string): Record<string, string> {
@@ -120,6 +157,7 @@ function parseArgs(argv: string[]): Args {
     render: null,
     out: null,
     noCard: false,
+    freePeriod: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -134,6 +172,7 @@ function parseArgs(argv: string[]): Args {
       args.windowHours = value;
     } else if (arg === '--preview-to') args.previewTo = argv[++i] ?? null;
     else if (arg === '--no-card') args.noCard = true;
+    else if (arg === '--free-period') args.freePeriod = true;
     else if (arg === '--render') args.render = argv[++i] ?? null;
     else if (arg === '--out') args.out = argv[++i] ?? null;
     else if (arg === '--help' || arg === '-h') args.help = true;
@@ -148,14 +187,24 @@ function usage() {
 
 Finds users whose 'trialing' subscription ends in ~${TARGET_HOURS}h and sends a
 one-time courtesy reminder email so they can cancel cleanly if they don't
-want to be charged.
+want to be charged. Members whose first billing period was free get the same
+kind of notice before their first real charge, in the same window.
 
-Eligibility:
+Eligibility (trial):
   - subscription_status='trialing'
   - current_period_end in [now+${TARGET_HOURS}h - W/2, now+${TARGET_HOURS}h + W/2],
     where W is --window-hours (default ${DEFAULT_WINDOW_HOURS}).
   - trial_reminder_email_sent_at IS NULL (latch; cleared on each fresh
     transition into 'trialing' by the Stripe webhook).
+
+Eligibility (free first period, core/freePeriodReminder.ts):
+  - active, still inside a free first period with nothing paid on it yet
+    (users.free_first_period_subscription_id = stripe_subscription_id)
+  - not paused, not scheduled to cancel, and not on a quarterly or annual plan
+    (the renewal reminder covers those 7 or 30 days ahead)
+  - current_period_end in the same window
+  - free_period_reminder_sent_for is not this subscription (latch)
+  - skipped, unmarked, if Stripe shows a $0 next invoice
 
 Options:
       --dry-run             Print eligible users; no email, no DB writes.
@@ -165,10 +214,13 @@ Options:
                             with a sample trial-end date. No DB writes.
       --no-card             With --preview-to: the reminder for a trial that
                             started without a card and still has none.
+      --free-period         With --preview-to: the reminder before the first
+                            real charge after a free first period.
       --render <email>      Render THIS member's real reminder (charge + card
                             resolved live from Stripe) to .html/.txt files and
                             print the text version. Never sends, never writes to
                             the DB, ignores the send window and the sent-latch.
+                            A member in a free first period gets that reminder.
       --out <dir>           Output directory for --render (default: OS temp dir).
   -h, --help                Show this help.
 
@@ -392,10 +444,32 @@ async function resolveBillingDetails(
   subscriptionId: string | null,
 ): Promise<BillingDetails | null> {
   if (!subscriptionId) return null;
+  return (await lookUpNextCharge(stripe, customerId, subscriptionId)).billing;
+}
 
+// The next charge on one subscription, read live from Stripe: what
+// resolveBillingDetails returns, plus the two things the free-period reminder
+// also needs. `amountDue` says whether anything will be charged at all (0 means
+// the period end raises a $0 invoice, so there is nothing to remind about), and
+// `moneyBack` whether the subscription was sold under the 7-day guarantee (the
+// stamp the refund flow reads, core/moneyBackGuarantee.ts). Same Stripe calls in
+// the same order as before for the trial reminder; errors propagate.
+type NextCharge = {
+  billing: BillingDetails | null;
+  // The upcoming invoice's amount_due in minor units, or null if Stripe gave none.
+  amountDue: number | null;
+  moneyBack: boolean;
+};
+
+async function lookUpNextCharge(
+  stripe: Stripe,
+  customerId: string | null,
+  subscriptionId: string,
+): Promise<NextCharge> {
   const sub = await stripe.subscriptions.retrieve(subscriptionId, {
     expand: ['items.data.price', 'default_payment_method'],
   });
+  const moneyBack = (sub.metadata ?? {}).money_back === '1';
 
   // The AMOUNT must be what Stripe will actually charge when the trial converts,
   // NOT the plan's list price. Reading price.unit_amount (the rack rate) was the
@@ -420,9 +494,10 @@ async function resolveBillingDetails(
   // invoice). "Your subscription will begin at $0.00/month" would contradict the
   // "your first payment will be charged then" framing, so drop the billing line
   // rather than quote a $0 charge — the reminder still sends without it.
-  if (typeof upcoming.amount_due !== 'number' || upcoming.amount_due <= 0) return null;
-  const money = formatMoney(upcoming.amount_due, upcoming.currency);
-  if (!money) return null;
+  const amountDue = typeof upcoming.amount_due === 'number' ? upcoming.amount_due : null;
+  if (amountDue === null || amountDue <= 0) return { billing: null, amountDue, moneyBack };
+  const money = formatMoney(amountDue, upcoming.currency);
+  if (!money) return { billing: null, amountDue, moneyBack };
   const chargeLabel = interval ? `${money}/${interval}` : money;
 
   // The card is best-effort: a resolvable charge with no nameable card (Link /
@@ -430,11 +505,15 @@ async function resolveBillingDetails(
   // do NOT null the result here. Only a missing/zero charge (handled above) does.
   const card = await resolveCard(stripe, sub, customerId);
   return {
-    chargeLabel,
-    cardBrand: card ? formatCardBrand(card.brand) : null,
-    cardLast4: card ? card.last4 : null,
-    cardFunding: card?.funding ?? null,
-    statementDescriptor: await resolveStatementDescriptor(stripe),
+    billing: {
+      chargeLabel,
+      cardBrand: card ? formatCardBrand(card.brand) : null,
+      cardLast4: card ? card.last4 : null,
+      cardFunding: card?.funding ?? null,
+      statementDescriptor: await resolveStatementDescriptor(stripe),
+    },
+    amountDue,
+    moneyBack,
   };
 }
 
@@ -497,6 +576,21 @@ const ADD_CARD_URL = `${process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:300
 // cancellation save needs. The 25% is a win-back lever now; see the note on
 // TrialReminderEmailOptions in core/mailer.ts.
 
+if (cliArgs.previewTo && cliArgs.freePeriod) {
+  const sample = new Date(Date.now() + TARGET_HOURS * 3600_000).toISOString();
+  console.log(`Sending free-period preview to ${cliArgs.previewTo} (sample period end ${sample})...`);
+  // Representative data only, like the trial preview: a Pro monthly member on a
+  // referral month, sold under the guarantee. Real sends read it from Stripe.
+  await sendFreePeriodReminderEmail(cliArgs.previewTo, {
+    periodEndIso: sample,
+    cadence: 'monthly',
+    billing: { chargeLabel: '$59.00/month', cardBrand: 'Visa', cardLast4: '4242' },
+    moneyBack: true,
+  });
+  console.log('Preview sent.');
+  process.exit(0);
+}
+
 if (cliArgs.previewTo) {
   const sample = new Date(Date.now() + TARGET_HOURS * 3600_000).toISOString();
   console.log(`Sending preview to ${cliArgs.previewTo} (sample trial end ${sample})...`);
@@ -547,6 +641,162 @@ const NO_CARD_COLUMNS =
     ? 'no_card_trial_subscription_id, no_card_trial_card_added_at'
     : 'NULL AS no_card_trial_subscription_id, NULL AS no_card_trial_card_added_at';
 
+// ---------------------------------------------------------------------------
+// The free-period group (core/freePeriodReminder.ts): its columns, the plan
+// behind a price, and one member's verdict.
+// ---------------------------------------------------------------------------
+
+// Its latch, users.free_period_reminder_sent_for, is added by the migration the
+// app runs when it restarts on this code (core/db.ts), like the no-card columns
+// above. A timer firing before then checks no one in this group and says so;
+// the send window is wide enough that the next run still reaches them.
+const FREE_PERIOD_COLUMNS = [
+  'free_first_period_subscription_id',
+  'free_period_reminder_sent_for',
+  'last_paid_subscription_id',
+  'last_paid_invoice_at',
+  'paused_until',
+];
+const missingFreePeriodColumns = FREE_PERIOD_COLUMNS.filter((name) => !userColumns.has(name));
+const FREE_PERIOD_SELECT = `id, email, tier, subscription_status, current_period_end, cancel_at_period_end,
+       paused_until, stripe_customer_id, stripe_subscription_id, stripe_price_id,
+       last_paid_subscription_id, last_paid_invoice_at, free_first_period_subscription_id,
+       free_period_reminder_sent_for`;
+const NOT_DELETED = userColumns.has('deleted_at') ? 'AND deleted_at IS NULL' : '';
+
+type FreePeriodRow = {
+  id: string;
+  email: string;
+  tier: string | null;
+  subscription_status: string | null;
+  current_period_end: string;
+  cancel_at_period_end: number | null;
+  paused_until: string | null;
+  stripe_customer_id: string | null;
+  stripe_subscription_id: string | null;
+  stripe_price_id: string | null;
+  last_paid_subscription_id: string | null;
+  last_paid_invoice_at: string | null;
+  free_first_period_subscription_id: string | null;
+  free_period_reminder_sent_for: string | null;
+};
+
+// The plan behind a price id: quarterly and annual plans are left to the
+// renewal reminder, and the email names the free period ("your free month").
+// The same lookup the renewal reminder uses (core/stripe.ts priceIdToSku), so
+// the two jobs always agree on which plans that one covers. core/stripe.ts
+// builds its price table from STRIPE_PRICE_* when it is first imported, so
+// those keys go into process.env first, from .env.local wherever the real
+// environment does not set them: the precedence scripts/env-local.mts gives the
+// renewal job. Only those keys, because this script reads everything else from
+// envLocal itself. If the lookup cannot load, the free-period group is not
+// sent this run (better than a second notice for every annual plan) and the run
+// exits non-zero, after the trial reminders have gone out.
+for (const [key, value] of Object.entries(envLocal)) {
+  if (key.startsWith('STRIPE_PRICE_') && process.env[key] === undefined) process.env[key] = value;
+}
+let cadenceOfPrice: (priceId: string | null) => BillingCadence | null = () => null;
+let priceLookupError: string | null = null;
+try {
+  const { priceIdToSku } = await import('../core/stripe.ts');
+  cadenceOfPrice = (priceId) => (priceId ? (priceIdToSku(priceId)?.cadence ?? null) : null);
+} catch (err) {
+  priceLookupError = err instanceof Error ? err.message : String(err);
+}
+
+function freePeriodSkipFor(
+  row: FreePeriodRow,
+  window: { startIso: string; endIso: string },
+  opts: { ignoreLatch?: boolean } = {},
+): FreePeriodReminderSkip | null {
+  return freePeriodReminderSkip({
+    subscriptionStatus: row.subscription_status,
+    tier: row.tier,
+    cancelAtPeriodEnd: Number(row.cancel_at_period_end ?? 0) === 1,
+    pausedUntil: row.paused_until,
+    stripeSubscriptionId: row.stripe_subscription_id,
+    lastPaidSubscriptionId: row.last_paid_subscription_id,
+    lastPaidInvoiceAt: row.last_paid_invoice_at,
+    freeFirstPeriodSubscriptionId: row.free_first_period_subscription_id,
+    cadence: cadenceOfPrice(row.stripe_price_id),
+    periodEndIso: row.current_period_end,
+    sentForSubscriptionId: opts.ignoreLatch ? null : row.free_period_reminder_sent_for,
+    windowStartIso: window.startIso,
+    windowEndIso: window.endIso,
+  });
+}
+
+// --render for a member inside a free first period: the free-period reminder
+// they would get, built and written exactly as the send loop would, with the
+// window and the latch ignored like the trial render.
+async function renderFreePeriodReminder(row: FreePeriodRow): Promise<never> {
+  const stripeForRender: Stripe | null = STRIPE_SECRET_KEY ? new Stripe(STRIPE_SECRET_KEY) : null;
+  if (!stripeForRender) {
+    console.warn('Warning: STRIPE_SECRET_KEY not set — rendering WITHOUT the charge/card line.');
+  }
+  let next: NextCharge | null = null;
+  if (stripeForRender && row.stripe_subscription_id) {
+    try {
+      next = await lookUpNextCharge(stripeForRender, row.stripe_customer_id, row.stripe_subscription_id);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'unknown error';
+      console.warn(`Could not resolve Stripe billing details (${message}); rendering without the charge/card line.`);
+    }
+  }
+  const cadence = cadenceOfPrice(row.stripe_price_id);
+  const { subject, html, text } = buildFreePeriodReminderEmail({
+    periodEndIso: row.current_period_end,
+    cadence,
+    billing: next?.billing ?? null,
+    moneyBack: next?.moneyBack ?? false,
+  });
+  const skip = freePeriodSkipFor(
+    row,
+    { startIso: row.current_period_end, endIso: row.current_period_end },
+    { ignoreLatch: true },
+  );
+
+  const outDir = cliArgs.out ?? os.tmpdir();
+  const safeName = row.email.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const htmlPath = path.join(outDir, `zerogex-free-period-reminder-${safeName}.html`);
+  const textPath = path.join(outDir, `zerogex-free-period-reminder-${safeName}.txt`);
+  fs.writeFileSync(htmlPath, html);
+  fs.writeFileSync(textPath, text);
+
+  console.log(`Rendered free-period reminder for ${row.email} — NOT sent, no DB writes.`);
+  console.log(`Free period ends: ${row.current_period_end} (the first real charge)`);
+  console.log(`Plan:          ${cadence ?? 'price not recognized'} (${row.stripe_price_id ?? 'no price id'})`);
+  console.log(`Timer sends:   ${skip ? `no — ${FREE_PERIOD_REMINDER_SKIP_LABELS[skip]}` : 'yes, inside its window'}`);
+  console.log(
+    `Already sent:  ${row.free_period_reminder_sent_for === row.stripe_subscription_id ? 'yes, for this subscription' : 'no'}`,
+  );
+  console.log(
+    `Next invoice:  ${
+      next?.amountDue == null
+        ? 'not read'
+        : next.amountDue <= 0
+          ? '$0: nothing to charge yet, so the timer skips this member'
+          : 'a real charge'
+    }`,
+  );
+  console.log(`Money-back:    ${next?.moneyBack ? 'stated (sold under the 7-day guarantee)' : 'not mentioned'}`);
+  console.log(`Subject:       ${subject}`);
+  console.log(
+    `Billing line:  ${
+      next?.billing
+        ? next.billing.cardLast4
+          ? `${next.billing.chargeLabel} on ${next.billing.cardBrand ?? 'card'} ending ${next.billing.cardLast4}`
+          : `${next.billing.chargeLabel}, neutral method (no nameable card on file)`
+        : "no amount (plan's current rate, payment method on file)"
+    }`,
+  );
+  console.log(`HTML file:     ${htmlPath}`);
+  console.log(`Text file:     ${textPath}`);
+  console.log('\n----- text version -----\n');
+  console.log(text);
+  process.exit(0);
+}
+
 // --render <email>: dry-run preview of one member's REAL reminder. Resolves the
 // same live-from-Stripe charge + card the send loop would, builds the exact wire
 // copy via buildTrialReminderEmail, and writes it to files — no send, no DB
@@ -554,6 +804,24 @@ const NO_CARD_COLUMNS =
 // (already-nudged or not) can be previewed on demand.
 if (cliArgs.render) {
   const email = cliArgs.render;
+  if (missingFreePeriodColumns.length === 0) {
+    const freeRow = querySqlite<FreePeriodRow>(
+      dbPath,
+      `SELECT ${FREE_PERIOD_SELECT} FROM users WHERE email = '${escapeSqlLiteral(email)}' LIMIT 1;`,
+    )[0];
+    if (
+      freeRow?.current_period_end &&
+      freeRow.subscription_status === 'active' &&
+      inUnpaidFreeFirstPeriod({
+        stripeSubscriptionId: freeRow.stripe_subscription_id,
+        lastPaidSubscriptionId: freeRow.last_paid_subscription_id,
+        lastPaidInvoiceAt: freeRow.last_paid_invoice_at,
+        freeFirstPeriodSubscriptionId: freeRow.free_first_period_subscription_id,
+      })
+    ) {
+      await renderFreePeriodReminder(freeRow);
+    }
+  }
   const rows = querySqlite<UserRow>(
     dbPath,
     `SELECT id, email, current_period_end, stripe_customer_id, stripe_subscription_id,
@@ -744,54 +1012,109 @@ const eligible = querySqlite<UserRow>(
    ORDER BY current_period_end ASC;`,
 );
 
+// The free-period group, in the same window. Read after the trial group and
+// inside a try: whatever goes wrong here, the trial reminders still go out.
+let freePeriodRows: FreePeriodRow[] = [];
+// Why this group was not checked this run, if it was not.
+let freePeriodNotChecked: string | null = null;
+// Whether that needs someone to look: the run then exits non-zero (after the
+// trial reminders have gone out), unlike the expected gap before the app
+// restarts on this code and adds the latch column.
+let freePeriodBroken = false;
+if (priceLookupError) {
+  freePeriodNotChecked = `the plan price table did not load (${priceLookupError})`;
+  freePeriodBroken = true;
+} else if (missingFreePeriodColumns.length > 0) {
+  freePeriodNotChecked = `users has no ${missingFreePeriodColumns.join(', ')} column yet (the app adds it when it restarts on this code; a later run in the window reaches these members)`;
+} else {
+  try {
+    freePeriodRows = querySqlite<FreePeriodRow>(
+      dbPath,
+      `SELECT ${FREE_PERIOD_SELECT}
+       FROM users
+       WHERE subscription_status = 'active'
+         AND free_first_period_subscription_id IS NOT NULL
+         AND free_first_period_subscription_id = stripe_subscription_id
+         AND current_period_end IS NOT NULL
+         AND current_period_end >= '${escapeSqlLiteral(lowIso)}'
+         AND current_period_end <= '${escapeSqlLiteral(highIso)}'
+         ${NOT_DELETED}
+       ORDER BY current_period_end ASC;`,
+    );
+  } catch (err) {
+    freePeriodNotChecked = `the query failed (${err instanceof Error ? err.message : 'unknown error'})`;
+    freePeriodBroken = true;
+  }
+}
+const sendWindow = { startIso: lowIso, endIso: highIso };
+const freePeriodVerdicts = freePeriodRows.map((row) => ({ row, skip: freePeriodSkipFor(row, sendWindow) }));
+const freeDue = freePeriodVerdicts.filter((v) => v.skip === null).map((v) => v.row);
+
 console.log(`Auth DB:          ${dbPath}`);
 console.log(`Window:           ${lowIso}  →  ${highIso}`);
 console.log(`Eligible users:   ${eligible.length}`);
 
-if (eligible.length === 0) {
+if (eligible.length > 0) {
+  const dormantCount = eligible.filter((u) => shouldSendDormantTrialCopy(engagementFor(u))).length;
+  const unknownCount = eligible.filter((u) => engagementFor(u) === 'unknown').length;
+  console.log(
+    `Engagement:       ${eligible.length - dormantCount - unknownCount} engaged, ${dormantCount} dormant, ${unknownCount} unknown`,
+  );
+  if (dormantCount > 0) {
+    console.log(
+      '                  (dormant = no authenticated request since signup; they get the',
+    );
+    console.log(
+      '                   charge-first reminder with no annual lock-in offer)',
+    );
+  }
+  if (unknownCount > 0) {
+    console.log(
+      '                  (unknown = account predates last_seen_at; treated as engaged)',
+    );
+  }
+
+  const noCardCount = eligible.filter((u) => needsCard(u)).length;
+  if (noCardCount > 0) {
+    console.log(
+      `No card:          ${noCardCount} started without a card and have not added one; they get the`,
+    );
+    console.log('                   "add a card to keep it" reminder unless Stripe finds a card');
+  }
+
+  const sample = eligible.slice(0, 10);
+  for (const u of sample) {
+    const pro = needsCard(u) ? ', no card' : proUpgradeFor(u, nowMs) ? ', Pro offer' : '';
+    console.log(`  - ${u.email}: trial ends ${u.current_period_end}  [${engagementFor(u)}${pro}]`);
+  }
+  if (eligible.length > sample.length) {
+    console.log(`  ... and ${eligible.length - sample.length} more`);
+  }
+}
+
+if (freePeriodNotChecked) {
+  console.log(`Free period:      not checked: ${freePeriodNotChecked}`);
+} else {
+  console.log(`Free period:      ${freeDue.length} due (first real charge after a free first period)`);
+  for (const row of freeDue.slice(0, 10)) {
+    console.log(
+      `  - ${row.email}: free period ends ${row.current_period_end}  [${cadenceOfPrice(row.stripe_price_id) ?? 'plan not recognized'}]`,
+    );
+  }
+  if (freeDue.length > 10) console.log(`  ... and ${freeDue.length - 10} more`);
+  const notSent = new Map<FreePeriodReminderSkip, number>();
+  for (const { skip } of freePeriodVerdicts) if (skip) notSent.set(skip, (notSent.get(skip) ?? 0) + 1);
+  for (const [skip, n] of notSent) console.log(`  (${n} not sent: ${FREE_PERIOD_REMINDER_SKIP_LABELS[skip]})`);
+}
+
+if (eligible.length === 0 && freeDue.length === 0) {
   console.log('\nNothing to do.');
-  process.exit(0);
-}
-
-const dormantCount = eligible.filter((u) => shouldSendDormantTrialCopy(engagementFor(u))).length;
-const unknownCount = eligible.filter((u) => engagementFor(u) === 'unknown').length;
-console.log(
-  `Engagement:       ${eligible.length - dormantCount - unknownCount} engaged, ${dormantCount} dormant, ${unknownCount} unknown`,
-);
-if (dormantCount > 0) {
-  console.log(
-    '                  (dormant = no authenticated request since signup; they get the',
-  );
-  console.log(
-    '                   charge-first reminder with no annual lock-in offer)',
-  );
-}
-if (unknownCount > 0) {
-  console.log(
-    '                  (unknown = account predates last_seen_at; treated as engaged)',
-  );
-}
-
-const noCardCount = eligible.filter((u) => needsCard(u)).length;
-if (noCardCount > 0) {
-  console.log(
-    `No card:          ${noCardCount} started without a card and have not added one; they get the`,
-  );
-  console.log('                   "add a card to keep it" reminder unless Stripe finds a card');
-}
-
-const sample = eligible.slice(0, 10);
-for (const u of sample) {
-  const pro = needsCard(u) ? ', no card' : proUpgradeFor(u, nowMs) ? ', Pro offer' : '';
-  console.log(`  - ${u.email}: trial ends ${u.current_period_end}  [${engagementFor(u)}${pro}]`);
-}
-if (eligible.length > sample.length) {
-  console.log(`  ... and ${eligible.length - sample.length} more`);
+  process.exit(freePeriodBroken ? 1 : 0);
 }
 
 if (cliArgs.dryRun) {
   console.log('\n[dry-run] No emails sent, no audit rows written.');
-  process.exit(0);
+  process.exit(freePeriodBroken ? 1 : 0);
 }
 
 if (!cliArgs.yes) {
@@ -894,15 +1217,124 @@ for (const user of eligible) {
   }
 }
 
-console.log(`\nDone. ${successCount + unrecorded.length} sent, ${failCount} failed.`);
-if (unrecorded.length > 0) {
+// The free-period group: same Stripe client, same lookups, one reminder per
+// subscription. Runs after the trial group, so nothing here can hold up a
+// trial reminder.
+let freeSent = 0;
+let freeFailed = 0;
+// The next invoice is $0 (an account credit, or a discount that covers more
+// than the first period): no charge is coming, so no notice, and no latch.
+let freeNothingDue = 0;
+const freeUnrecorded: Array<{ id: string; email: string; subscriptionId: string }> = [];
+
+for (const row of freeDue) {
+  // Never null here: freePeriodReminderSkip rules out a member without one.
+  const subscriptionId = row.stripe_subscription_id ?? '';
+  try {
+    // The amount, the payment method and whether the guarantee applies, read
+    // live. Non-fatal like the trial loop: a Stripe hiccup sends the reminder
+    // without the amount (and without the guarantee paragraph, which is only
+    // stated when Stripe confirms it).
+    let next: NextCharge | null = null;
+    if (stripe) {
+      try {
+        next = await lookUpNextCharge(stripe, row.stripe_customer_id, subscriptionId);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'unknown error';
+        console.warn(
+          `  WARN ${row.email}: could not resolve Stripe billing details (${message}); sending without the charge/card line.`,
+        );
+      }
+    }
+    if (next && next.amountDue !== null && next.amountDue <= 0) {
+      freeNothingDue++;
+      console.log(`  SKIP ${row.email}: the next invoice is $0, so nothing is charged when the free period ends`);
+      continue;
+    }
+
+    await sendFreePeriodReminderEmail(row.email, {
+      periodEndIso: row.current_period_end,
+      cadence: cadenceOfPrice(row.stripe_price_id),
+      billing: next?.billing ?? null,
+      moneyBack: next?.moneyBack ?? false,
+    });
+
+    // Delivered. The latch (users.free_period_reminder_sent_for, the
+    // subscription it went out for) and the audit row go in one transaction,
+    // as for the trial reminder.
+    const nowIso = new Date().toISOString();
+    const auditId = `audit_${crypto.randomBytes(12).toString('hex')}`;
+    const note = [
+      'Free-period reminder sent',
+      `subscription=${subscriptionId}`,
+      `current_period_end=${row.current_period_end}`,
+      next?.billing ? `charge=${next.billing.chargeLabel}` : 'charge not read',
+      next?.moneyBack ? 'money-back guarantee stated' : null,
+    ]
+      .filter(Boolean)
+      .join('; ');
+    try {
+      execSqlite(
+        dbPath,
+        `BEGIN IMMEDIATE;
+         UPDATE users
+         SET free_period_reminder_sent_for = '${escapeSqlLiteral(subscriptionId)}',
+             updated_at = '${escapeSqlLiteral(nowIso)}'
+         WHERE id = '${escapeSqlLiteral(row.id)}';
+         INSERT INTO audit_events (id, type, user_id, actor_user_id, email, ip, message, created_at)
+         VALUES (
+           '${escapeSqlLiteral(auditId)}',
+           'free_period_reminder_email_sent',
+           '${escapeSqlLiteral(row.id)}',
+           NULL,
+           '${escapeSqlLiteral(row.email)}',
+           'cron-script',
+           '${escapeSqlLiteral(note)}',
+           '${escapeSqlLiteral(nowIso)}'
+         );
+         COMMIT;`,
+      );
+      freeSent++;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'unknown error';
+      console.error(`  UNRECORDED ${row.email}: delivered, but not marked as sent: ${message}`);
+      freeUnrecorded.push({ id: row.id, email: row.email, subscriptionId });
+    }
+  } catch (err) {
+    // Not delivered: nothing to record, and the next tick tries them again.
+    freeFailed++;
+    const message = err instanceof Error ? err.message : 'unknown error';
+    console.error(`  FAIL ${row.email}: ${message}`);
+  }
+}
+
+const trialSent = successCount + unrecorded.length;
+const freePeriodSent = freeSent + freeUnrecorded.length;
+console.log(`\nDone. ${trialSent + freePeriodSent} sent, ${failCount + freeFailed} failed.`);
+if (freeDue.length > 0) {
+  console.log(`  Trial reminders:        ${trialSent} sent, ${failCount} failed`);
+  console.log(
+    `  Free-period reminders:  ${freePeriodSent} sent, ${freeFailed} failed${freeNothingDue > 0 ? `, ${freeNothingDue} not sent ($0 next invoice)` : ''}`,
+  );
+}
+if (unrecorded.length + freeUnrecorded.length > 0) {
   console.error(
-    `\n${unrecorded.length} email(s) were DELIVERED but not marked as sent, so the next run would email them again. Mark them now:`,
+    `\n${unrecorded.length + freeUnrecorded.length} email(s) were DELIVERED but not marked as sent, so the next run would email them again. Mark them now:`,
   );
   for (const u of unrecorded) {
     console.error(
       `  sqlite3 -cmd ".timeout ${SQLITE_BUSY_TIMEOUT_MS}" '${dbPath}' "UPDATE users SET trial_reminder_email_sent_at = '${u.sentAt}' WHERE id = '${escapeSqlLiteral(u.id)}' AND trial_reminder_email_sent_at IS NULL;"`,
     );
   }
+  for (const u of freeUnrecorded) {
+    console.error(
+      `  sqlite3 -cmd ".timeout ${SQLITE_BUSY_TIMEOUT_MS}" '${dbPath}' "UPDATE users SET free_period_reminder_sent_for = '${escapeSqlLiteral(u.subscriptionId)}' WHERE id = '${escapeSqlLiteral(u.id)}';"`,
+    );
+  }
 }
-process.exit(failCount > 0 || unrecorded.length > 0 ? 1 : 0);
+if (freePeriodBroken) {
+  console.error(`\nThe free-period group was not checked: ${freePeriodNotChecked}`);
+}
+process.exit(
+  failCount > 0 || unrecorded.length > 0 || freeFailed > 0 || freeUnrecorded.length > 0 || freePeriodBroken ? 1 : 0,
+);

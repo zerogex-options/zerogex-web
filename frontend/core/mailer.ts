@@ -812,6 +812,73 @@ export type TrialReminderEmailOptions = {
   } | null;
 };
 
+// The charge and card details both pre-charge reminders print: the trial
+// reminder and the free-period reminder (buildFreePeriodReminderEmail).
+type ReminderBilling = NonNullable<TrialReminderEmailOptions['billing']>;
+
+// The payment method that will be charged, in three tiers, most specific first:
+//   brand + last4 → "your Visa card ending in 1234"
+//   last4 only    → "the payment method ending in 1234"  (brand unmapped)
+//   neither       → "the payment method on file"         (Link/wallet: no card)
+// The last tier keeps the price line for members who checked out with Link or
+// a wallet, who have a chargeable method but no card brand/last4 to name.
+function paymentMethodPhrase(billing: ReminderBilling): { text: string; html: string } {
+  if (!billing.cardLast4) {
+    return { text: 'the payment method on file', html: 'the payment method on file' };
+  }
+  if (billing.cardBrand) {
+    return {
+      text: `your ${billing.cardBrand} card ending in ${billing.cardLast4}`,
+      html: `your ${escapeHtml(billing.cardBrand)} card ending in <strong>${escapeHtml(billing.cardLast4)}</strong>`,
+    };
+  }
+  return {
+    text: `the payment method ending in ${billing.cardLast4}`,
+    html: `the payment method ending in <strong>${escapeHtml(billing.cardLast4)}</strong>`,
+  };
+}
+
+// WHAT THE BANK WILL SEE, and what to do if it says no. Null when there is
+// nothing true to say.
+//
+// The most common reason an issuer blocks a recurring charge is that neither
+// the bank nor the customer recognises the merchant, and the cheapest fix for
+// that is to name the merchant BEFORE the charge rather than after. A member
+// who has read the word once can recognise it on a statement, and can confirm
+// it to their bank instead of disputing it.
+//
+// The debit sentence exists because an off-session charge on a debit card
+// needs the money to actually be in the account at that moment — a structural
+// property of the instrument, not a judgement about the member — and a card
+// captured days or weeks earlier lands wherever it lands in their month. Saying
+// the date plainly is the whole intervention.
+function bankNote(billing: ReminderBilling | null): { text: string; html: string } | null {
+  const descriptor = billing?.statementDescriptor ?? null;
+  const needsFunds = billing?.cardFunding === 'debit' || billing?.cardFunding === 'prepaid';
+  if (!descriptor && !needsFunds) return null;
+  const fundsLine = needsFunds
+    ? 'One practical note: your card on file is a debit card, so the funds need to be available on the day the charge runs. Banks decline these for timing far more often than for anything else.'
+    : null;
+  return {
+    text: [
+      descriptor
+        ? `On your statement it will read ${descriptor}. If your bank queries it, that is us - confirming it rather than declining it keeps your access uninterrupted.`
+        : null,
+      fundsLine,
+    ]
+      .filter(Boolean)
+      .join(' '),
+    html: [
+      descriptor
+        ? `On your statement it will read <strong>${escapeHtml(descriptor)}</strong>. If your bank queries it, that's us - confirming it rather than declining it keeps your access uninterrupted.`
+        : null,
+      fundsLine,
+    ]
+      .filter(Boolean)
+      .join(' '),
+  };
+}
+
 // Pure builder for the ~48h trial-end reminder: assembles subject + HTML + text
 // from already-resolved inputs, with no Resend/Stripe/DB I/O. Split out from the
 // sender so a caller can render the EXACT wire copy for preview/dry-run without
@@ -853,27 +920,11 @@ export function buildTrialReminderEmail(opts: TrialReminderEmailOptions): {
   // "Your subscription will begin at $X/month using your Visa card ending in
   // 1234" — the exact charge, brand, and last-4 come from Stripe (see
   // resolveBillingDetails in the cron); we only format them here. The method
-  // phrase has three tiers, most specific first:
-  //   brand + last4 → "your Visa card ending in 1234"
-  //   last4 only    → "the payment method ending in 1234"  (brand unmapped)
-  //   neither       → "the payment method on file"         (Link/wallet: no card)
-  // The last tier keeps the price line for members who checked out with Link or
-  // a wallet, who have a chargeable method but no card brand/last4 to name.
+  // phrase is paymentMethodPhrase below, which handles Link and wallets.
   const billing = opts.billing ?? null;
-  const cardTextPhrase = billing
-    ? billing.cardLast4
-      ? billing.cardBrand
-        ? `your ${billing.cardBrand} card ending in ${billing.cardLast4}`
-        : `the payment method ending in ${billing.cardLast4}`
-      : 'the payment method on file'
-    : null;
-  const cardHtmlPhrase = billing
-    ? billing.cardLast4
-      ? billing.cardBrand
-        ? `your ${escapeHtml(billing.cardBrand)} card ending in <strong>${escapeHtml(billing.cardLast4)}</strong>`
-        : `the payment method ending in <strong>${escapeHtml(billing.cardLast4)}</strong>`
-      : 'the payment method on file'
-    : null;
+  const method = billing ? paymentMethodPhrase(billing) : null;
+  const cardTextPhrase = method?.text ?? null;
+  const cardHtmlPhrase = method?.html ?? null;
   const billingLineText = billing
     ? `Your subscription will begin at ${billing.chargeLabel} using ${cardTextPhrase}.${
         // "Make sure your card is ready" is a nudge toward a successful charge,
@@ -889,50 +940,12 @@ export function buildTrialReminderEmail(opts: TrialReminderEmailOptions): {
       }`
     : null;
 
-  // WHAT THE BANK WILL SEE, and what to do if it says no.
-  //
-  // The most common reason an issuer blocks a recurring charge is that neither
-  // the bank nor the customer recognises the merchant, and the cheapest fix for
-  // that is to name the merchant BEFORE the charge rather than after. A member
-  // who has read the word once can recognise it on a statement, and can confirm
-  // it to their bank instead of disputing it.
-  //
-  // The debit sentence exists because an off-session charge on a debit card
-  // needs the money to actually be in the account at that moment — a structural
-  // property of the instrument, not a judgement about the member — and a card
-  // captured seven days earlier lands wherever it lands in their month. Saying
-  // the date plainly is the whole intervention.
-  //
-  // Both are omitted from the dormant variant, whose entire premise is that
-  // nothing is being asked of the reader.
-  const descriptor = billing?.statementDescriptor ?? null;
-  const needsFunds = billing?.cardFunding === 'debit' || billing?.cardFunding === 'prepaid';
-  const bankLineText =
-    dormant || (!descriptor && !needsFunds)
-      ? null
-      : [
-          descriptor
-            ? `On your statement it will read ${descriptor}. If your bank queries it, that is us\u00a0- confirming it rather than declining it keeps your access uninterrupted.`
-            : null,
-          needsFunds
-            ? 'One practical note: your card on file is a debit card, so the funds need to be available on the day the charge runs. Banks decline these for timing far more often than for anything else.'
-            : null,
-        ]
-          .filter(Boolean)
-          .join(' ');
-  const bankLineHtml =
-    dormant || (!descriptor && !needsFunds)
-      ? null
-      : [
-          descriptor
-            ? `On your statement it will read <strong>${escapeHtml(descriptor)}</strong>. If your bank queries it, that's us\u00a0- confirming it rather than declining it keeps your access uninterrupted.`
-            : null,
-          needsFunds
-            ? 'One practical note: your card on file is a debit card, so the funds need to be available on the day the charge runs. Banks decline these for timing far more often than for anything else.'
-            : null,
-        ]
-          .filter(Boolean)
-          .join(' ');
+  // What the bank will see, and what to do if it says no (bankNote below).
+  // Omitted from the dormant variant, whose entire premise is that nothing is
+  // being asked of the reader.
+  const bank = dormant ? null : bankNote(billing);
+  const bankLineText = bank?.text ?? null;
+  const bankLineHtml = bank?.html ?? null;
 
   // Openers. Both name the auto-conversion outright: the trial BECOMES a paid
   // subscription by itself. Leaving that implicit is what lets a reader further
@@ -1140,6 +1153,151 @@ export async function sendTrialReminderEmail(to: string, opts: TrialReminderEmai
     html,
   });
 
+  if (result.error) {
+    throw new Error(`Resend error: ${result.error.message}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Free-period reminder: ~48h before the first real charge after a free first
+// period (core/freePeriodReminder.ts decides who; scripts/send-trial-reminders.mts
+// sends it in the trial reminder's window).
+// ---------------------------------------------------------------------------
+
+export type FreePeriodReminderEmailOptions = {
+  // users.current_period_end: when the free period ends and the first real
+  // charge is attempted. Named to the minute, like the trial reminder's
+  // deadline, because it is one: cancel before it and nothing is charged.
+  periodEndIso: string;
+  // The plan's billing period, to name the free period ("your free month").
+  // Null or omitted names it generically.
+  cadence?: BillingCadence | null;
+  // The first real charge and the payment method, resolved live from Stripe by
+  // the job exactly as for the trial reminder: the upcoming invoice's amount,
+  // with every discount still on the subscription applied, and the card or
+  // neutral wording for Link and wallets. Null when Stripe could not be read:
+  // the email then names no figure rather than guess one.
+  billing?: TrialReminderEmailOptions['billing'];
+  // The subscription was sold under the 7-day money-back guarantee (its
+  // metadata money_back=1, read live from Stripe by the job). The guarantee runs
+  // from the first payment (core/moneyBackGuarantee.ts), and after a free
+  // period this charge IS the first payment, so the email says it is covered.
+  // False or omitted says nothing about refunds: an unstamped subscription has
+  // no guarantee (for instance, a returning member on the trial plan), and
+  // neither does one whose stamp could not be read.
+  moneyBack?: boolean;
+};
+
+const FREE_PERIOD_NOUN: Record<BillingCadence, string> = {
+  monthly: 'month',
+  quarterly: 'quarter',
+  annual: 'year',
+};
+
+// The ~48h notice before the first real charge after a free first period. The
+// trial reminder's kind of email, minus everything that is about a trial: the
+// period ends, the first payment is charged automatically, this is how much and
+// to what, nothing to do to keep it, and how to cancel before it from the
+// Account page. It never says "trial" (it isn't one), never offers a discount,
+// and has no dormant or Pro-offer variant. The money-back paragraph appears only
+// for a subscription sold under the guarantee.
+export function buildFreePeriodReminderEmail(opts: FreePeriodReminderEmailOptions): {
+  subject: string;
+  html: string;
+  text: string;
+} {
+  const when = formatTrialEndDateTime(opts.periodEndIso);
+  const noun = opts.cadence ? FREE_PERIOD_NOUN[opts.cadence] : null;
+  const subject = noun ? `Your free ${noun} of ZeroGEX ends in 2 days` : 'Your free period on ZeroGEX ends in 2 days';
+  const freeThing = noun ? `free ${noun}` : 'free period';
+
+  const accountUrl = `${getAppUrl()}/account`;
+  const safeAccountUrl = escapeHtml(accountUrl);
+  const linkStyle = 'color: #f5b400; font-weight: 600;';
+
+  const openerText = `A quick heads-up: the ${freeThing} on your ZeroGEX subscription ends on ${when}. Your first payment will be charged automatically then, unless you cancel before that.`;
+  const openerHtml = `A quick heads-up: the ${freeThing} on your ZeroGEX subscription ends on <strong>${escapeHtml(when)}</strong>. Your first payment will be <strong>charged automatically</strong> then, unless you cancel before that.`;
+
+  // The charge and the method, from Stripe. Without them (Stripe could not be
+  // read) the email still says where the payment goes and where to check it.
+  const billing = opts.billing ?? null;
+  const method = billing ? paymentMethodPhrase(billing) : null;
+  const billingLineText =
+    billing && method
+      ? `Your paid subscription will begin at ${billing.chargeLabel} using ${method.text}. Please make sure your payment method is ready, or update it from your account page (${accountUrl}).`
+      : `Your first payment will be charged at your plan's current rate to the payment method on file, which you can check or update on your account page (${accountUrl}).`;
+  const billingLineHtml =
+    billing && method
+      ? `Your paid subscription will begin at <strong>${escapeHtml(billing.chargeLabel)}</strong> using ${method.html}. Please make sure your payment method is ready, or <a href="${safeAccountUrl}" style="${linkStyle}">update it here</a>.`
+      : `Your first payment will be charged at your plan's current rate to the payment method on file, which you can check or update on your <a href="${safeAccountUrl}" style="${linkStyle}">account page</a>.`;
+  const bank = bankNote(billing);
+
+  const keepLine =
+    "If ZeroGEX is working for you, there's nothing you need to do - your access carries straight on and the subscription renews by itself.";
+
+  const cancelText = `If it isn't the right fit, you can cancel anytime before ${when} with the Cancel subscription link on your account page (${accountUrl}) and you won't be charged.`;
+  const cancelHtml = `If it isn't the right fit, you can cancel anytime before ${escapeHtml(when)} with the <strong>Cancel subscription</strong> link on your <a href="${safeAccountUrl}" style="${linkStyle}">account page</a> and you won't be charged.`;
+
+  // After a free period the guarantee's 7 days start at this charge, which no
+  // earlier email could date (the welcome quotes no deadline for a $0 start).
+  // It follows the cancel line: canceling before the date costs nothing, and
+  // this is the safety net after it. The same terms the welcome email states.
+  const moneyBackText = opts.moneyBack
+    ? `And if you're charged and change your mind, your first payment is covered by our 7-day money-back guarantee: request a full refund from your account page (${accountUrl}) within 7 days of the charge. Your access ends when the refund is issued, and the guarantee is limited to one refund per customer.`
+    : null;
+  const moneyBackHtml = opts.moneyBack
+    ? `And if you're charged and change your mind, your first payment is covered by our <strong>7-day money-back guarantee</strong>: request a full refund from your <a href="${safeAccountUrl}" style="${linkStyle}">account page</a> within 7 days of the charge. Your access ends when the refund is issued, and the guarantee is limited to one refund per customer.`
+    : null;
+
+  const thanks =
+    "Either way, thanks for giving ZeroGEX a try - if there's anything I can do to make it more useful for you, just reply to this email. I read every message.";
+
+  const text = [
+    'Hello,',
+    '',
+    openerText,
+    '',
+    billingLineText,
+    '',
+    ...(bank ? [bank.text, ''] : []),
+    keepLine,
+    '',
+    cancelText,
+    '',
+    ...(moneyBackText ? [moneyBackText, ''] : []),
+    thanks,
+    '',
+    'Best,',
+    'Michael',
+    'Founder, ZeroGEX',
+  ].join('\n');
+
+  const html = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #1a1a1a; max-width: 560px; margin: 0 auto; padding: 24px; line-height: 1.5;">
+      <p>Hello,</p>
+      <p>${openerHtml}</p>
+      <p>${billingLineHtml}</p>
+      ${bank ? `<p>${bank.html}</p>` : ''}
+      <p>${keepLine}</p>
+      <p>${cancelHtml}</p>
+      ${moneyBackHtml ? `<p>${moneyBackHtml}</p>` : ''}
+      <p style="margin: 24px 0;">
+        <a href="${safeAccountUrl}" style="display: inline-block; padding: 12px 20px; background: #f5b400; color: #000; font-weight: 600; text-decoration: none; border-radius: 8px;">Manage subscription</a>
+      </p>
+      <p>${thanks}</p>
+      <p>Best,<br>Michael<br>Founder, ZeroGEX</p>
+    </div>
+  `.trim();
+
+  return { subject, html, text };
+}
+
+// Sends the free-period reminder. Thin wrapper over buildFreePeriodReminderEmail
+// so the wire copy and the job's --render preview never drift.
+export async function sendFreePeriodReminderEmail(to: string, opts: FreePeriodReminderEmailOptions) {
+  const { subject, html, text } = buildFreePeriodReminderEmail(opts);
+  const client = getClient();
+  const result = await client.emails.send({ from: getFromAddress(), to, subject, text, html });
   if (result.error) {
     throw new Error(`Resend error: ${result.error.message}`);
   }

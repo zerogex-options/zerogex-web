@@ -30,6 +30,8 @@ const { fixture, member, audit, run } = await createBusyDb('busy-db-record-fails
 
 type Case = {
   script: string;
+  // Names the case when one script has more than one record (default: script).
+  name?: string;
   args: string[];
   opts?: RunOptions;
   seed: (f: Fixture) => string;
@@ -87,6 +89,25 @@ const cases: Case[] = [
       }),
     auditType: 'trial_reminder_email_sent',
     recorded: latch('trial_reminder_email_sent_at'),
+  },
+  {
+    // The same job's reminder before the first real charge after a free first
+    // month, latched to the subscription it went out for.
+    script: 'send-trial-reminders.mts',
+    name: 'send-trial-reminders.mts (free first period)',
+    args: ['--yes'],
+    opts: { env: { STRIPE_PRICE_PRO_MONTHLY: 'price_pro_monthly' } },
+    seed: (f) =>
+      member(f, 'free-month@example.com', {
+        tier: 'pro',
+        subscription_status: 'active',
+        stripe_subscription_id: 'sub_free',
+        stripe_price_id: 'price_pro_monthly',
+        free_first_period_subscription_id: 'sub_free',
+        current_period_end: at(48 * HOUR),
+      }),
+    auditType: 'free_period_reminder_email_sent',
+    recorded: latch('free_period_reminder_sent_for'),
   },
   {
     script: 'send-trial-value-nudge.mts',
@@ -288,8 +309,8 @@ const cases: Case[] = [
 ];
 
 for (const c of cases) {
-  test(`${c.script}: a record step that still fails is undone whole, named, and finished by the printed command`, { skip: sqlite3Missing }, (t) => {
-    const f = fixture(t, c.script.replace(/\.m?[jt]s$/, ''));
+  test(`${c.name ?? c.script}: a record step that still fails is undone whole, named, and finished by the printed command`, { skip: sqlite3Missing }, (t) => {
+    const f = fixture(t, (c.name ?? c.script).replace(/\.m?[jt]s$/, '').replace(/[^\w.-]+/g, '-'));
     const id = c.seed(f);
     blockWrites(f, 'INSERT', 'audit_events', `NEW.type = '${c.auditType}'`);
 

@@ -245,6 +245,9 @@ type UserRow = {
   // The subscription that opened on a free first period (a referral month or a
   // 100%-off code on a plan paid up front), if any. See core/subscriberBucket.ts.
   free_first_period_subscription_id: string | null;
+  // The subscription the reminder before that first real charge went out for
+  // (core/freePeriodReminder.ts).
+  free_period_reminder_sent_for: string | null;
   trial_reminder_email_sent_at: string | null;
   referred_by_code: string | null;
   referral_credit_months: number | null;
@@ -284,6 +287,7 @@ const userColumns = `id, email, tier, created_at, email_verified_at,
           ${col('last_paid_subscription_id')},
           ${col('last_paid_invoice_at')},
           ${col('free_first_period_subscription_id')},
+          ${col('free_period_reminder_sent_for')},
           ${col('signup_utm_source')},
           ${col('marketing_unsubscribed_at')},
           ${col('verified_never_paid_email_sent_at')},
@@ -495,6 +499,16 @@ kv(
 kv('Paid welcome sent', orDash(user.paid_welcome_email_sent_at));
 kv('Subscription lapsed', yesNo(user.subscription_lapsed));
 kv('Trial reminder sent', orDash(user.trial_reminder_email_sent_at));
+if (user.free_first_period_subscription_id) {
+  kv(
+    'Free-period reminder',
+    !user.free_period_reminder_sent_for
+      ? '— (not sent)'
+      : user.free_period_reminder_sent_for === user.stripe_subscription_id
+        ? 'sent for this subscription'
+        : `sent for ${user.free_period_reminder_sent_for} (a PREVIOUS subscription)`,
+  );
+}
 
 // Lifecycle-email latches and, more usefully, what they ENTITLE the account to.
 // Both re-engagement offers are server-authoritative: the ?winback=1 and

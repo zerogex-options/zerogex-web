@@ -101,6 +101,7 @@ stops a cron re-firing the same email every run. Verified list of latch columns:
 | `marketing_unsubscribed_at` | **opt-out** — excludes from marketing sends | user unsubscribes | (opt back in only manually) |
 | `payment_grace_warning_sent_for` | Grace-expiry warning (~24h before the window closes) | warning sent | **never cleared** — it stores the `payment_grace_started_at` anchor it was sent for, so a re-opened window (new anchor) stops matching and re-arms it by itself |
 | `renewal_reminder_sent_for` | Renewal reminder (quarterly / annual) | claimed just before the send, released if the send fails | **never cleared** — it stores the `current_period_end` it was sent for, so the next billing period re-arms it by itself |
+| `free_period_reminder_sent_for` | First-charge reminder after a free first month | reminder sent (with its audit row, in one transaction) | **never cleared** — it stores the subscription id it was sent for, so it goes out once per free period and a member back on a new free subscription is eligible again |
 | `pro_interest_email_sent_at` | Pro interest email (sent by hand) | claimed just before the send, released if the send fails | **never** (once per member, ever) |
 
 Two **flags** (not timestamps) drive the dunning/welcome logic:
@@ -289,6 +290,30 @@ auth/transactional emails, TradeWorkz alerts and wall alerts.
   on (the scripts read it from `.env.local`). Preview the reminder with
   `make trial-reminders PREVIEW_TO=<you> NO_CARD=1`. Runbook:
   `docs/no-card-trial-runbook.md`.
+
+**First-charge reminder after a free first month** — `sendFreePeriodReminderEmail(to, { periodEndIso, cadence?, billing?, moneyBack? })`
+- **Subject:** `Your free month of ZeroGEX ends in 2 days` (`Your free period on ZeroGEX ends in 2 days` when the plan's period is unknown)
+- The 48h reminder's twin for a plan paid up front whose first period a discount made
+  free (the refer-a-friend free month, or a 100%-off promotion code). Stripe calls
+  those subscriptions `active` from the start, so the trial reminder never sees them.
+  Sent by the same run of `send-trial-reminders.mts`, in the same window, after the
+  trial reminders. Who is due: `core/freePeriodReminder.ts`.
+- Names when the free month ends, that the first payment is charged automatically, the
+  amount and card from Stripe's upcoming invoice (neutral wording for Link or a
+  wallet), what the bank statement shows, that there is nothing to do to keep it, and
+  how to cancel before then from the account page. Never says "trial"; no discount.
+- States the 7-day money-back guarantee ("within 7 days of the charge") only when the
+  subscription was sold under it (`money_back=1` in its Stripe metadata): after a free
+  first month the guarantee runs from the first real charge, and the welcome email
+  could give no date for it.
+- Monthly plans only, plus any price the app cannot place: on a quarterly or annual
+  plan the first charge after a free period is also its first renewal, and the
+  renewal reminder already gives 7 or 30 days' notice of it. Skipped while paused or
+  set to cancel, and, unmarked, when Stripe shows a $0 next invoice.
+- A billing notice: sends regardless of the marketing opt-out, like the trial
+  reminder. Latch: `free_period_reminder_sent_for`. Preview:
+  `make trial-reminders PREVIEW_TO=<you> FREE_PERIOD=1`. Locked down in
+  `tests/freePeriodReminder.test.ts`.
 
 **Trial-conversion confirmation** — `sendTrialConvertedEmail(to, { amountFormatted?, cardBrand?, cardLast4?, nextChargeIso?, fullyCredited? })`
 - **Subject:** `Your ZeroGEX trial just became a full membership`
@@ -769,7 +794,7 @@ same second, and `Persistent=true` so a missed run catches up after a reboot.
 | `verify-reminders` | `00/2:20:00` | every 2h | Verify reminder | yes |
 | `verified-never-paid` | `00/2:30:00` | every 2h | Verified, never paid | yes |
 | `grace-expiry-warnings` | `00/4:35:00` | every 4h | Grace-expiry warning | yes |
-| `trial-reminders` | `00/6:15:00` | every 6h | 48h trial-end reminder | yes |
+| `trial-reminders` | `00/6:15:00` | every 6h | 48h trial-end reminder, and the first-charge reminder after a free first month | yes |
 | `checkout-recovery` | `00/6:45:00` | every 6h | Abandoned-checkout recovery | yes |
 | `trial-value-nudge` | `00/6:45:00` | every 6h | Mid-trial value nudge, or its comeback variant for a trialer who has not been back | yes |
 | `preopen-read` | `Mon..Fri 08:42 ET` | weekdays, before the open | Today's Read by email | **preview to the operator until `PREOPEN_READ_LIVE=1`, then yes** |
@@ -819,6 +844,7 @@ same second, and `Persistent=true` so a missed run catches up after a reboot.
 | Mid-trial value nudge | `current_period_end` | 120h before trial end, ±3h |
 | Day-two comeback (the value nudge's dormant variant) | same slot and latch as the value nudge | sent instead of it when `last_seen_at` shows no visit after the first 24h of the trial (`core/trialEngagement.ts`); carries the latest levels for the market the member picked in the first-run welcome (SPX if none) and the last graded forecast. Falls back to the value nudge when `ZEROGEX_API_TOKEN` is unset or the levels are older than 96h |
 | 48h trial-end reminder | `current_period_end` | 48h before trial end, ±3h |
+| First-charge reminder after a free first month | `current_period_end` | 48h before the first real charge, same window as the trial reminder, once per subscription |
 | Grace-expiry warning | `payment_grace_started_at` | ≤24h left **and** ≥12h open |
 | Card expiring | card `exp_month`/`exp_year` from Stripe | within 45 days, once per calendar month |
 | Renewal reminder | `current_period_end` | 7 days before (quarterly) or 30 days before (annual), once per period |

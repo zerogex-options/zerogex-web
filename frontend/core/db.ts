@@ -1139,6 +1139,13 @@ function initDb(): DatabaseSync {
   // subscription and a member back on a new one is eligible again.
   ensureColumn('users', 'plan_offer_email_sent_for', 'TEXT');
 
+  // The free-period reminder latch (core/freePeriodReminder.ts, sent by
+  // scripts/send-trial-reminders.mts): the subscription id it went out for. A
+  // subscription has only one first period, so this is once per free period,
+  // and a member back later on a new subscription that opens free is reminded
+  // again.
+  ensureColumn('users', 'free_period_reminder_sent_for', 'TEXT');
+
   // The Pro interest email (core/proInterest.ts, scripts/send-pro-interest-email.mts)
   // latch: when it went out. Once per member, ever.
   ensureColumn('users', 'pro_interest_email_sent_at', 'TEXT');
