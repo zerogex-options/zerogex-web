@@ -172,9 +172,9 @@ test('a code free for two years: after its $0 renewal, the first real charge is 
 
 test('after a trial, a first year a code made free is still the first payment', (t) => {
   const f = fixture(t, 'trial-free-year');
-  // Started on a trial, and the first bill after it was $0: no column marks
-  // the free year, the payment records do. A trial is never sold under the
-  // guarantee.
+  // Started on a trial, and the first bill after it was $0, unmarked (as one
+  // is whose free year began before the webhook marked them): the payment
+  // records decide. A trial is never sold under the guarantee.
   const id = annualMember(f, 'trial-free-year@example.com', 'sub_free_year', {});
   audit(f, id, 'stripe_invoice_paid', at(-352 * DAY), `${invoicePaid('in_trial', 'sub_free_year', 0, 'subscription_create')} total=0`);
   audit(f, id, 'stripe_invoice_paid', at(-345 * DAY), `${invoicePaid('in_y1', 'sub_free_year', 0, 'subscription_cycle')} total=0`);
@@ -195,6 +195,28 @@ test('after a trial, a first year a code made free is still the first payment', 
   assert.match(email.text, /Your first payment, \$299\.00, will be charged automatically then/);
   assert.doesNotMatch(email.text, /renew|already paid|money-back|refund/i);
   assert.match(emailTo(f, 'trial-paid-year@example.com').subject, /plan renews on /);
+});
+
+test('after a trial the webhook marked, the free year is still one free period', (t) => {
+  const f = fixture(t, 'trial-free-year-marked');
+  // The webhook marks a trial in free_first_period_subscription_id once it ends
+  // into a free period, for the admin headcount. The sync stream saw it
+  // trialing, so that year is the $0 renewal after the trial, not a second
+  // free period before it.
+  const id = annualMember(f, 'trial-free-year@example.com', 'sub_free_year', FREE_FIRST_YEAR);
+  const sync = (status: string) => `Subscription sub_free_year status=${status} tier=pro cancelAtPeriodEnd=false`;
+  audit(f, id, 'stripe_subscription_sync', at(-352 * DAY), sync('trialing'));
+  audit(f, id, 'stripe_invoice_paid', at(-352 * DAY), `${invoicePaid('in_trial', 'sub_free_year', 0, 'subscription_create')} total=0`);
+  audit(f, id, 'stripe_subscription_sync', at(-345 * DAY), sync('active'));
+  audit(f, id, 'stripe_invoice_paid', at(-345 * DAY), `${invoicePaid('in_y1', 'sub_free_year', 0, 'subscription_cycle')} total=0`);
+
+  const dry = run(f, 'send-renewal-reminders.mts', ['--dry-run'], { env: PRICES });
+  assert.equal(dry.status, 0, dry.stderr + dry.stdout);
+  assert.match(dry.stdout, /trial-free-year@example\.com {2}pro\/annual {2}renews \S+ {2}\(free first period: this is their first payment\)$/m);
+
+  const result = run(f, 'send-renewal-reminders.mts', ['--yes'], stripeAnswers({ moneyBack: false }));
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.match(emailTo(f, 'trial-free-year@example.com').subject, /^Your free year of ZeroGEX ends on /);
 });
 
 test('a free year whose next invoice is $0 too gets nothing yet, and its latch is left alone', (t) => {

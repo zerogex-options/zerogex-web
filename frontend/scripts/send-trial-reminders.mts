@@ -88,10 +88,15 @@ import {
   FREE_PERIOD_REMINDER_SKIP_LABELS,
   awaitingFirstCharge,
   freePeriodReminderSkip,
+  openedOnFreePeriod,
   severalFreePeriods,
   type FreePeriodReminderSkip,
 } from '../core/freePeriodReminder.ts';
-import { readSubscriptionCharges, type SubscriptionCharges } from '../core/subscriptionPayments.ts';
+import {
+  readSubscriptionCharges,
+  subscriptionsSeenTrialing,
+  type SubscriptionCharges,
+} from '../core/subscriptionPayments.ts';
 import type { BillingCadence } from '../core/billingPlans.ts';
 import { formatCardBrand } from '../core/stripeCard.ts';
 import { previewNextInvoice } from '../core/stripeInvoicePreview.ts';
@@ -213,8 +218,8 @@ Eligibility (trial):
 Eligibility (free period, core/freePeriodReminder.ts):
   - active, nothing paid on the subscription yet, and a billing period on it
     was free: it opened free (users.free_first_period_subscription_id =
-    stripe_subscription_id), or a renewal was settled at $0 (a trial whose
-    first month after it was free)
+    stripe_subscription_id, and it never synced trialing), or a renewal was
+    settled at $0 (a trial whose first month after it was free)
   - not paused, not scheduled to cancel, and not on a quarterly or annual plan
     (the renewal reminder covers those 7 or 30 days ahead)
   - current_period_end in the same window
@@ -756,10 +761,40 @@ try {
   priceLookupError = err instanceof Error ? err.message : String(err);
 }
 
-// Whether the member's subscription opened free. Any other in this group had
-// its free time after a trial: the first bill after it was $0.
+// The subscriptions in the group that began with a trial: those the sync
+// stream saw `trialing` (subscriptionsSeenTrialing in
+// core/subscriptionPayments.ts). The webhook marks a trial in
+// free_first_period_subscription_id too once it ends into a free month, for the
+// admin headcount, so that column alone no longer says a subscription opened
+// free. Read wherever the charges are, for the same members, and a failed read
+// throws like theirs.
+let trialedSubscriptions: ReadonlySet<string> = new Set();
+
+function readTrialedFor(rows: FreePeriodRow[]): Set<string> {
+  const ids = [...new Set(rows.map((row) => row.id))];
+  if (ids.length === 0) return new Set();
+  const idList = ids.map((id) => `'${escapeSqlLiteral(id)}'`).join(', ');
+  const syncRows = querySqlite<{ message: string }>(
+    dbPath,
+    `SELECT message FROM audit_events
+      WHERE type = 'stripe_subscription_sync' AND user_id IN (${idList})
+        AND message LIKE '%status=trialing%';`,
+  );
+  return subscriptionsSeenTrialing(syncRows.map((row) => row.message));
+}
+
+const trialedOf = (row: FreePeriodRow): boolean =>
+  row.stripe_subscription_id != null && trialedSubscriptions.has(row.stripe_subscription_id);
+
+// Whether the member's subscription opened free (openedOnFreePeriod in
+// core/freePeriodReminder.ts). Any other in this group had its free time after
+// a trial: the first bill after it was $0.
 function openedFree(row: FreePeriodRow): boolean {
-  return row.free_first_period_subscription_id === row.stripe_subscription_id;
+  return openedOnFreePeriod({
+    stripeSubscriptionId: row.stripe_subscription_id,
+    freeFirstPeriodSubscriptionId: row.free_first_period_subscription_id,
+    trialedOnSubscription: trialedOf(row),
+  });
 }
 
 // The subscription's free time, as core/freePeriodReminder.ts reads it.
@@ -767,6 +802,7 @@ function freeTimeOf(row: FreePeriodRow, charges: SubscriptionCharges) {
   return {
     stripeSubscriptionId: row.stripe_subscription_id,
     freeFirstPeriodSubscriptionId: row.free_first_period_subscription_id,
+    trialedOnSubscription: trialedOf(row),
     chargedOnSubscription: charges.charged,
     freeRenewalsOnSubscription: charges.freeRenewals,
   };
@@ -922,6 +958,7 @@ if (cliArgs.render) {
     )[0];
     if (freeRow?.current_period_end && freeRow.subscription_status === 'active') {
       const charges = readChargesFor([freeRow]).get(freeRow.id) ?? NOTHING_CHARGED;
+      trialedSubscriptions = readTrialedFor([freeRow]);
       if (awaitingFirstCharge(freeTimeOf(freeRow, charges))) await renderFreePeriodReminder(freeRow, charges);
     }
   }
@@ -1114,8 +1151,10 @@ if (priceLookupError) {
 } else {
   try {
     // Every active subscription ending in the window. Which of them are in a
-    // free period is decided below from the payment records: a trial whose
-    // first month after it was free is marked on no column.
+    // free period is decided below from the payment records, not the
+    // free-first-period column: a trial whose free month began before the
+    // webhook marked one is on no column, and the column cannot say how many
+    // periods were free.
     freePeriodRows = querySqlite<FreePeriodRow>(
       dbPath,
       `SELECT ${FREE_PERIOD_SELECT}
@@ -1135,6 +1174,7 @@ if (priceLookupError) {
   if (!freePeriodBroken) {
     try {
       freePeriodCharges = readChargesFor(freePeriodRows);
+      trialedSubscriptions = readTrialedFor(freePeriodRows);
       // The group: every subscription that opened free, charged since or not
       // (the listing says why one that was is not sent), and any other still
       // awaiting its first charge after a $0 renewal: a trial's free month.

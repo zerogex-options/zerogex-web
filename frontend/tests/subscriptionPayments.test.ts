@@ -13,6 +13,7 @@ import {
   isSubscriptionPurchaseEvidence,
   readSubscriptionCharges,
   startsFreePeriodBeforeFirstPayment,
+  subscriptionsSeenTrialing,
   SUBSCRIPTION_PAYMENT_AUDIT_TYPES,
 } from '../core/subscriptionPayments.ts';
 import { buildSubscriberLedger, classifySubscriberBucket, type LedgerPaymentEvent } from '../core/subscriberBucket.ts';
@@ -792,6 +793,31 @@ test('the audit trail recovers free first periods, and leaves trials out', () =>
   assert.deepEqual(freeFirstPeriodsFromAudit(rows, new Set(['sub_trial'])), [
     { userId: 'u_free', subId: 'sub_free' },
   ]);
+});
+
+test('the sync stream says which subscriptions began with a trial', () => {
+  // The webhook's stripe_subscription_sync message, verbatim in shape.
+  const sync = (sub: string, status: string) =>
+    `Subscription ${sub} status=${status} tier=basic cancelAtPeriodEnd=false`;
+  assert.deepEqual(
+    [
+      ...subscriptionsSeenTrialing([
+        sync('sub_trial', 'trialing'),
+        sync('sub_trial', 'active'),
+        // The whole id, whatever it is made of.
+        sync('sub_free_year', 'trialing'),
+        // Opened free: active from the first sync.
+        sync('sub_free', 'active'),
+        sync('sub_late', 'past_due'),
+        sync('sub_gone', 'incomplete_expired'),
+        // A status merely starting with the word is not one.
+        sync('sub_odd', 'trialing_ended'),
+        // No subscription id to name.
+        'Subscription status=trialing tier=basic',
+      ]),
+    ],
+    ['sub_trial', 'sub_free_year'],
+  );
 });
 
 // ── Whether money has been taken on a subscription (the first-charge reminders) ──

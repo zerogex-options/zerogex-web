@@ -104,7 +104,7 @@ const { priceIdToSku } = await import('../core/stripe.ts');
 const { isRenewalReminderDue } = await import('../core/renewalReminder.ts');
 const { previewNextInvoice } = await import('../core/stripeInvoicePreview.ts');
 const { awaitingFirstCharge, severalFreePeriods } = await import('../core/freePeriodReminder.ts');
-const { readSubscriptionCharges } = await import('../core/subscriptionPayments.ts');
+const { readSubscriptionCharges, subscriptionsSeenTrialing } = await import('../core/subscriptionPayments.ts');
 
 type Candidate = {
   id: string;
@@ -116,7 +116,9 @@ type Candidate = {
   current_period_end: string | null;
   cancel_at_period_end: number;
   renewal_reminder_sent_for: string | null;
-  // The subscription that opened free, if one did (see the header).
+  // The subscription whose first billing period was free, if one was (see the
+  // header): one that opened free, or a trial the webhook marked once it ended
+  // into a free period.
   free_first_period_subscription_id: string | null;
 };
 
@@ -156,10 +158,18 @@ const due = candidates
 // $0 renewal can move too (readSubscriptionCharges in
 // core/subscriptionPayments.ts has the why): the webhook's stripe_invoice_paid
 // audit rows and the daily import into stripe_invoice_history. Read for every
-// due member, not only those whose subscription opened free: a trial whose
-// first renewal was free is marked on no column.
+// due member, not only those whose subscription is marked free: a trial whose
+// free renewal came before the webhook marked one is on no column. Whether the
+// subscription began with a trial comes from the sync stream's `trialing` rows
+// (subscriptionsSeenTrialing in core/subscriptionPayments.ts): on a trial the
+// marker names the first $0 renewal, already counted, not a period it opened
+// with.
 const firstPayments = new Map<string, { severalPeriods: boolean }>();
 const invoicePaidRows = db.prepare(`SELECT message FROM audit_events WHERE type = 'stripe_invoice_paid' AND user_id = ?`);
+const trialingSyncRows = db.prepare(
+  `SELECT message FROM audit_events
+    WHERE type = 'stripe_subscription_sync' AND user_id = ? AND message LIKE '%status=trialing%'`,
+);
 const importedRows = db.prepare(
   `SELECT subscription_id, status, amount_paid FROM stripe_invoice_history
     WHERE user_id = ? AND status = 'paid' AND amount_paid > 0`,
@@ -171,9 +181,13 @@ for (const { user } of due) {
       importedRows.all(user.id) as Array<{ subscription_id: string | null; status: string; amount_paid: number }>
     ).map((row) => ({ subscriptionId: row.subscription_id, status: row.status, amountPaid: Number(row.amount_paid) })),
   });
+  const trialed = subscriptionsSeenTrialing(
+    (trialingSyncRows.all(user.id) as Array<{ message: string }>).map((row) => row.message),
+  );
   const freeTime = {
     stripeSubscriptionId: user.stripe_subscription_id,
     freeFirstPeriodSubscriptionId: user.free_first_period_subscription_id,
+    trialedOnSubscription: trialed.has(user.stripe_subscription_id),
     chargedOnSubscription: charges.charged,
     freeRenewalsOnSubscription: charges.freeRenewals,
   };

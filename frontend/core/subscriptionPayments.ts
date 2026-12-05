@@ -261,6 +261,29 @@ export function freeFirstPeriodsFromAudit(
 }
 
 /**
+ * Every subscription the sync stream saw `trialing`, from the messages of
+ * `stripe_subscription_sync` audit rows. Anchored on the webhook's own phrase,
+ * `Subscription <id> status=<status> ...` (its only writer), as
+ * readSubscriptionCharges below anchors on its own. The same set as
+ * `trialedSubIds` above.
+ *
+ * The reminders before a first real charge need it because the webhook marks a
+ * trial in users.free_first_period_subscription_id too, once the trial ends
+ * into a free period (startsFreePeriodBeforeFirstPayment above). That period is
+ * the first of the subscription's $0 renewals, not one it opened with, so the
+ * marker on a subscription that trialed adds no free period to the count
+ * (freePeriodsOnSubscription in core/freePeriodReminder.ts).
+ */
+export function subscriptionsSeenTrialing(syncMessages: Iterable<string>): Set<string> {
+  const out = new Set<string>();
+  for (const message of syncMessages) {
+    const sync = message.match(/^Subscription (sub_\S+) status=([A-Za-z_]+)/);
+    if (sync && sync[2] === 'trialing') out.add(sync[1]);
+  }
+  return out;
+}
+
+/**
  * Whether a paid invoice is a signup paid up front at checkout: a subscription's
  * first invoice, settled for a real amount. Every plan but Basic monthly is sold
  * this way (docs/pricing-october-2026-runbook.md), and such a member never

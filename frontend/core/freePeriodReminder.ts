@@ -20,8 +20,12 @@
 //   - The member's next real charge is their first payment on this
 //     subscription (awaitingFirstCharge below): a billing period on it was
 //     free, the first one (users.free_first_period_subscription_id names the
-//     subscription) or a later one (a paid $0 renewal, which on a trial is the
-//     period right after it), and no invoice on it has taken money since. What
+//     subscription, and it did not begin with a trial) or a later one (a paid
+//     $0 renewal, which on a trial is the period right after it), and no
+//     invoice on it has taken money since. The webhook marks a trial in that
+//     column too once it ends into a free period, for the admin headcount; that
+//     period is the trial's first $0 renewal, so it is counted once, as a
+//     renewal (freePeriodsOnSubscription below). What
 //     has taken money, and which renewals were free, is read from the payment
 //     records (readSubscriptionCharges in core/subscriptionPayments.ts). Not
 //     from users.last_paid_subscription_id, the admin headcount's pointer
@@ -64,10 +68,14 @@ export type FreePeriodReminderInput = {
   cancelAtPeriodEnd: boolean;
   // users.paused_until: set while collection is paused.
   pausedUntil: string | null;
-  // The subscription the member is on, and whether it opened free
-  // (users.free_first_period_subscription_id).
+  // The subscription the member is on, whether its first billing period was
+  // free (users.free_first_period_subscription_id), and whether it began with a
+  // trial (the sync stream saw it `trialing`: subscriptionsSeenTrialing in
+  // core/subscriptionPayments.ts). On a subscription that trialed, that first
+  // billing period is the one after the trial, already among its free renewals.
   stripeSubscriptionId: string | null;
   freeFirstPeriodSubscriptionId: string | null;
+  trialedOnSubscription: boolean;
   // Whether a paid invoice on that subscription has taken money, more than $0,
   // and how many of its renewals were free: readSubscriptionCharges(...)
   // .charged and .freeRenewals in core/subscriptionPayments.ts.
@@ -116,17 +124,32 @@ export function renewalReminderCovers(cadence: BillingCadence | null): boolean {
 type SubscriptionFreeTime = {
   stripeSubscriptionId: string | null;
   freeFirstPeriodSubscriptionId: string | null;
+  trialedOnSubscription: boolean;
   chargedOnSubscription: boolean;
   freeRenewalsOnSubscription: number;
 };
 
+// Whether the subscription OPENED on a free billing period: its first period was
+// free (users.free_first_period_subscription_id names it) and it did not begin
+// with a trial. The webhook marks a trial too once it ends into a free period
+// (startsFreePeriodBeforeFirstPayment in core/subscriptionPayments.ts); that
+// subscription opened on its trial.
+export function openedOnFreePeriod(
+  input: Pick<SubscriptionFreeTime, 'stripeSubscriptionId' | 'freeFirstPeriodSubscriptionId' | 'trialedOnSubscription'>,
+): boolean {
+  if (!input.stripeSubscriptionId) return false;
+  if (input.freeFirstPeriodSubscriptionId !== input.stripeSubscriptionId) return false;
+  return !input.trialedOnSubscription;
+}
+
 // How many billing periods on the subscription have been free: the one it
 // opened with, if that was free, and every $0 renewal since. A trial is not
-// counted: it is the trial reminder's to announce.
+// counted: it is the trial reminder's to announce. Nor is the marker on a
+// subscription that trialed: the free period it marks is the trial's first $0
+// renewal, counted among the renewals already.
 export function freePeriodsOnSubscription(input: SubscriptionFreeTime): number {
   if (!input.stripeSubscriptionId) return 0;
-  const openedFree = input.freeFirstPeriodSubscriptionId === input.stripeSubscriptionId;
-  return (openedFree ? 1 : 0) + Math.max(0, input.freeRenewalsOnSubscription);
+  return (openedOnFreePeriod(input) ? 1 : 0) + Math.max(0, input.freeRenewalsOnSubscription);
 }
 
 // Whether the member's next real charge is their first payment on the
