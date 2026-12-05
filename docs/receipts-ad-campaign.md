@@ -18,9 +18,14 @@ December 2026 test, January 2027 scale-up. Images are in
 - **NVDA and MSFT.** The two stocks added in November get their own Google ad
   groups and appear on the `map` and `offer` images. The `receipts` and `walls`
   ads stay index-only (section 3).
-- **The offer doesn't change.** Ads send people to the free levels page, and the
-  7-day Basic trial with a card on file does the converting. The no-card trial
-  brought in fewer paying members in November (`no-card-trial-runbook.md`).
+- **The offer.** Ads still send people to the free levels page. Through
+  December 31 the offer the ads name is the holiday sale: 40% off every payment
+  in a new member's first 12 months, on every plan, paid today. The whole test
+  runs inside it, so every ad that names a price or the trial runs its sale
+  version (section 8), and the sale has to be on before the ads are (section
+  10). From January the 7-day Basic trial with a card on file does the
+  converting again. The no-card trial brought in fewer paying members in
+  November (`no-card-trial-runbook.md`).
 - **One thing before January.** The server is close to full from the open to
   noon (section 11). The test adds little load. Scaling it would add new
   trialers at the slowest hour of the day, so finish the engine-box split
@@ -57,20 +62,22 @@ ads sell the free levels, not the receipts.
 
 ## 2. The ads
 
-Four new images, each in three sizes, plus the July hero as the control to beat.
-Google Search runs text ads only (section 8).
+Five new images, each in three sizes, plus the July hero as the control to beat.
+`sale` is `offer` during the holiday sale, and the two never run at the same
+time. Google Search runs text ads only (section 8).
 
 | Ad | Job | Headline | Click goes to | Runs on |
 |---|---|---|---|---|
 | `receipts` | Trust (the hero) | No screenshots. Receipts. | `/spx-gamma-levels` | X, Reddit |
 | `walls` | Curiosity | We tested 737 gamma walls. | the wall study | X, Reddit |
 | `map` | Show the product | See where dealer hedging flips. | `/spx-gamma-levels` (`/es-gamma-levels` for futures traders) | X, Reddit |
-| `offer` | Close | Live dealer gamma. $39/mo. | `/pricing` | X CONVERT only |
+| `offer` | Close | Live dealer gamma. $39/mo. | `/pricing` | X CONVERT only, from January |
+| `sale` | Close, during the holiday sale | Live dealer gamma. 40% off. | `/pricing` | X CONVERT only, through December 31 |
 | control | The one to beat | Stop trading SPY blind. (`ad-assets/cold-1-dashboard.png`) | `/spx-gamma-levels` | X |
 
 Sizes: `1080x1080` for X and Reddit, `1080x1350` for Reddit on phones (use it
-where Reddit offers 4:5), `1200x628` for X website cards. The `offer` ad stays
-off Reddit for now: Reddit can't retarget without its pixel, and the July
+where Reddit offers 4:5), `1200x628` for X website cards. The `offer` and `sale`
+ads stay off Reddit for now: Reddit can't retarget without its pixel, and the July
 plan's rule holds here too: strangers go to the free page, the price goes to
 people who have already been there.
 
@@ -84,8 +91,11 @@ passes about 500 people (`twitter-ad-campaign.md`, sections 3, 5 and 9). Only th
 ads change.
 
 - **COLD** (Website traffic): `receipts`, `walls`, `map` and the control.
-- **CONVERT** (Website conversions, optimizing for `TrialStart`): `offer` and
-  the receipts post X-5 below.
+- **CONVERT** (Website conversions): through December 31, the `sale` ad and
+  the sale posts X-4S and X-5S, with the ad group optimizing for `Purchase`.
+  A sale buyer pays the same day and never starts a trial, so `TrialStart`
+  would miss them. From January, `offer` with X-4 and X-5, optimizing for
+  `TrialStart` again.
 - **Stop these July ads if any are still running.** COLD-1 and COLD-5 say the
   free levels refresh every second; the free pages run 15 minutes behind live.
   CONVERT-1 and CONVERT-5 quote $19 and $29, the summer promo; it's $39 and $59
@@ -139,7 +149,8 @@ organic search.
   clicks, with a maximum cost-per-click limit of $2. No Google tag is needed:
   the links in section 6 credit signups to `google`.
 
-Three ad groups, one responsive search ad each (copy in section 8):
+Three ad groups, one responsive search ad each (copy in section 8; through
+December 31, with the sale headlines and descriptions):
 
 | Ad group | Keywords (phrase match) | Click goes to |
 |---|---|---|
@@ -151,6 +162,11 @@ Three ad groups, one responsive search ad each (copy in section 8):
   definition, meaning. About 80% of organic search clicks are already name
   searches (`seo/2026-11-28-volland-unusual-whales-comparisons.md`), and
   "gamma squeeze" or definition searches are mostly people learning.
+- **The sale must be on the landing page.** Google disapproves an ad whose
+  offer the page it lands on doesn't show. Once the sale is on, the levels
+  pages show logged-out visitors a sale strip at the bottom of the screen, and
+  `/pricing` shows the sale banner and prices, so the links in section 6 stand.
+  Check both before the sale ads go live (section 10).
 - **ES and NQ stay out.** `/nq-gamma-levels` is already the site's
   second-biggest source of search clicks, and Reddit group B covers futures
   traders.
@@ -168,13 +184,13 @@ covered SPY, SPX, QQQ and NDX only.
 
 | When | What |
 |---|---|
-| Fri Dec 4 to Sun Dec 6 | Set up Reddit and Google, upload the ads, swap the X ads (about 3 hours). Section 10. |
+| Fri Dec 4 to Sun Dec 6 | Turn the holiday sale on (`holiday-sale-2026-runbook.md`), then set up Reddit and Google, upload the ads, swap the X ads (about 3 hours). Section 10. |
 | Mon Dec 7 to Fri Dec 18 | The test. Leave it alone apart from the mid-test check. Dec 18 is the quarterly options expiration, a day GEX traders watch closely, so keep everything on through it. |
 | Mon Dec 14 | Mid-test check (section 7). |
 | Fri Dec 18, after the close | Pause everything. |
 | Sat Dec 19 to Sun Jan 3 | Off. A 7-day trial started then runs through Christmas or New Year's and the thinnest market of the year, so it judges the product on its quietest days. |
 | Mon Dec 28 | Read the test. Every trial from the test has ended by then. Pick the winners. |
-| Mon Jan 4 to Fri Feb 12 | Run the winners and grow the spend while the numbers hold. Jan 15 is monthly options expiration; markets are closed Mon Jan 18. |
+| Mon Jan 4 to Fri Feb 12 | Run the winners in their regular versions (the sale ended December 31) and grow the spend while the numbers hold. Jan 15 is monthly options expiration; markets are closed Mon Jan 18. |
 
 ## 5. Budget
 
@@ -210,6 +226,7 @@ ad in PostHog.
 | `map` | `https://zerogex.io/spx-gamma-levels?utm_source=x&utm_medium=paid&utm_campaign=receipts&utm_content=map` |
 | control | `https://zerogex.io/spx-gamma-levels?utm_source=x&utm_medium=paid&utm_campaign=receipts&utm_content=control` |
 | `offer` | `https://zerogex.io/pricing?utm_source=x&utm_medium=paid&utm_campaign=receipts&utm_content=offer` |
+| `sale` | `https://zerogex.io/pricing?utm_source=x&utm_medium=paid&utm_campaign=receipts&utm_content=sale` |
 | X-5 | `https://zerogex.io/pricing?utm_source=x&utm_medium=paid&utm_campaign=receipts&utm_content=receipts_convert` |
 
 **Reddit**
@@ -230,9 +247,13 @@ ad in PostHog.
 | SPX | `https://zerogex.io/spx-gamma-levels?utm_source=google&utm_medium=paid&utm_campaign=receipts&utm_content=spx` |
 | NVDA | `https://zerogex.io/nvda-gamma-levels?utm_source=google&utm_medium=paid&utm_campaign=receipts&utm_content=nvda` |
 | MSFT | `https://zerogex.io/msft-gamma-levels?utm_source=google&utm_medium=paid&utm_campaign=receipts&utm_content=msft` |
+| Promotion asset (optional, section 8) | `https://zerogex.io/pricing?utm_source=google&utm_medium=paid&utm_campaign=receipts&utm_content=promo` |
 
-Attribution is first touch: someone who first arrives from X and later from
-Reddit or Google counts as X.
+Apart from the `sale` image, which has its own link above, a sale version
+keeps its ad's link: the two versions never run at the same time, so the dates
+tell them apart. Attribution is first
+touch: someone who first arrives from X and later from Reddit or Google counts
+as X.
 
 ## 7. How to read it
 
@@ -265,6 +286,10 @@ Divide each channel's spend (from its ads manager) by its row:
 $36 is $120 times 0.30: in October and November, about 3 in 10 card-first
 trials became paying members (46 of 154).
 
+**The test runs inside the holiday sale.** Expect more paying members per
+dollar than January brings, each paying 40% less in their first year, so
+compare January with January, not with the test.
+
 Also look at the total: Admin, Monitoring, Growth, "Day by day", daily signups
 for Dec 7 to 18 against the two weeks before. Last-click attribution
 under-credits ads that people see first and act on later, as the July X log
@@ -274,6 +299,15 @@ found, so a lift in the total counts even when a channel's own row looks thin.
 
 Everything here is ready to paste. X posts are under 280 characters and card
 headlines under 70.
+
+**During the holiday sale, run the sale versions** (marked **S**, or "sale").
+They replace every ad that names the price or the trial: X-4, X-5, the
+control, the Reddit headlines, the founder post's price line and the Google
+headlines and descriptions that mention $39 or the trial. The sale runs until
+11:59 PM ET Thursday, December 31; the test ends December 18, so in practice
+the sale versions are the test's copy and the regular versions are January's.
+Every fact in them: 40% off every payment in a new member's first 12 months,
+on every plan; new members only; paid today. None of them mentions the trial.
 
 ### X
 
@@ -311,12 +345,26 @@ Card headline: `Today's gamma flip and walls, free`
 
 Card headline: `Start 7 days free`
 
+**X-4S · `sale` · CONVERT** (through December 31, in place of X-4)
+> Holiday sale: 40% off your first year of live dealer gamma for $SPX $SPY $QQQ $NDX, ES, NQ, $NVDA and $MSFT.
+>
+> Basic is $23.40 a month instead of $39 for 12 months. Every plan is 40% off, new members only, through December 31.
+
+Card headline: `40% off your first year, through Dec 31`
+
 **X-5 · `receipts` · CONVERT**
 > We grade our own forecast every day at 4 PM, and the misses stay on the site.
 >
 > If that's the kind of tool you want, try the live desk free for 7 days. Basic monthly, $39 a month after the trial.
 
 Card headline: `Try the live desk free for 7 days`
+
+**X-5S · `receipts` · CONVERT** (through December 31, in place of X-5)
+> We grade our own forecast every day at 4 PM, and the misses stay on the site.
+>
+> If that's the kind of tool you want, the live desk is 40% off your first year through December 31: Basic is $23.40 a month instead of $39. New members only.
+
+Card headline: `The live desk, 40% off your first year`
 
 **Control · `ad-assets/cold-1-dashboard.png` · COLD** (the July hero, with its
 claims corrected)
@@ -327,6 +375,11 @@ claims corrected)
 > Today's levels are free on a 15-minute delay. Live from $39/mo.
 
 Card headline: `Free daily gamma levels: SPX, SPY, QQQ, NDX`
+
+During the sale, the control's last line becomes:
+> Today's levels are free on a 15-minute delay. Live levels are 40% off your first year through Dec 31: $23.40/mo instead of $39.
+
+X-1, X-2 and X-3 name no price, so they run as they are.
 
 ### Reddit
 
@@ -339,6 +392,18 @@ Reddit shows the headline above the image and cuts it off on phones after about 
 | `map` (A) | Free daily gamma flip, call wall and put wall for SPX, SPY, QQQ and NDX. 15-minute delay, no signup. |
 | `map` (B) | Free daily ES gamma levels: the flip, call wall and put wall. 15-minute delay, no signup. |
 | `receipts` (B) | We grade our forecast every day at 4 PM and keep the misses up. No screenshots, just receipts. |
+
+**Sale headlines** (through December 31, in place of the five above). Each one
+still leads with its point; the sale follows, so on phones the sale may be cut
+off. The landing page shows it either way.
+
+| Ad | Headline |
+|---|---|
+| `receipts` | We grade our SPX forecast every day at 4 PM and keep the misses up. Live levels are 40% off your first year through Dec 31. |
+| `walls` | We tested 737 gamma walls. Flip side, wall size and time of day didn't predict a break. The index did. Live levels are 40% off your first year through Dec 31. |
+| `map` (A) | Free daily gamma flip, call wall and put wall for SPX, SPY, QQQ and NDX. 15-minute delay, no signup. Live is 40% off your first year through Dec 31. |
+| `map` (B) | Free daily ES gamma levels: the flip, call wall and put wall. 15-minute delay, no signup. Live is 40% off your first year through Dec 31. |
+| `receipts` (B) | We grade our forecast every day at 4 PM and keep the misses up. Live levels are 40% off your first year through Dec 31. |
 
 **Founder post** (ad group A). Reddit's text ad format, in your voice. Edit it
 into your own words before it runs; it should sound like you, because it is
@@ -355,6 +420,10 @@ Title: `I built a GEX tool and grade its forecast in public every day. Here's th
 > Today's levels for SPX, SPY, QQQ, NDX, ES, NQ, NVDA and MSFT are free on a 15-minute delay, no signup. The live version is $39 a month, with a 7-day free trial on Basic monthly.
 >
 > Questions welcome. I'll answer them here.
+
+During the sale, the post's price line becomes:
+
+> Today's levels for SPX, SPY, QQQ, NDX, ES, NQ, NVDA and MSFT are free on a 15-minute delay, no signup. The live version is 40% off for your first year if you join by December 31: Basic is $23.40 a month instead of $39.
 
 If your Reddit account doesn't offer the text format, use the title as the
 headline of the `receipts` image ad instead.
@@ -375,15 +444,15 @@ path: `zerogex.io/SPX/Gamma-Levels`, with NVDA or MSFT in place of SPX.
 - SPX Forecast Graded at 4 PM
 - Our Misses Stay Published
 - No Screenshots. Receipts.
-- Live Levels From $39/mo
-- 7-Day Free Trial on Basic
+- Live Levels From $39/mo *(regular)*
+- 7-Day Free Trial on Basic *(regular)*
 - SPX, SPY, QQQ, NDX, ES and NQ
 
 Descriptions:
 
 - Today's SPX gamma flip, call wall and put wall. Free, 15 minutes behind, no signup.
 - We post the SPX range before the open and grade it at 4 PM. The misses stay on the site.
-- Live levels on 8 symbols, NVDA and MSFT included, from $39/mo. Trial on Basic monthly.
+- Live levels on 8 symbols, NVDA and MSFT included, from $39/mo. Trial on Basic monthly. *(regular)*
 - Dealer positioning is modeled from the options chain. Not investment advice.
 
 **NVDA ad group.** Headlines:
@@ -393,14 +462,14 @@ Descriptions:
 - NVIDIA Dealer Gamma Today
 - Free NVDA Call and Put Walls
 - No Signup for Free Levels
-- Live NVDA Levels From $39/mo
-- 7-Day Free Trial on Basic
+- Live NVDA Levels From $39/mo *(regular)*
+- 7-Day Free Trial on Basic *(regular)*
 - Plus SPX, SPY, QQQ and NDX
 
 Descriptions:
 
 - Today's NVDA gamma flip, call wall and put wall. Free, 15 minutes behind, no signup.
-- Live on Basic with SPX, SPY, QQQ, NDX, ES, NQ and MSFT. 7-day free trial on Basic monthly.
+- Live on Basic with SPX, SPY, QQQ, NDX, ES, NQ and MSFT. 7-day free trial on Basic monthly. *(regular)*
 - Dealer positioning is modeled from NVDA's options chain. Not investment advice.
 
 **MSFT ad group.** Headlines:
@@ -410,15 +479,51 @@ Descriptions:
 - Microsoft Dealer Gamma Today
 - Free MSFT Call and Put Walls
 - No Signup for Free Levels
-- Live MSFT Levels From $39/mo
-- 7-Day Free Trial on Basic
+- Live MSFT Levels From $39/mo *(regular)*
+- 7-Day Free Trial on Basic *(regular)*
 - Plus SPX, SPY, QQQ and NDX
 
 Descriptions:
 
 - Today's MSFT gamma flip, call wall and put wall. Free, 15 minutes behind, no signup.
-- Live on Basic with SPX, SPY, QQQ, NDX, ES, NQ and NVDA. 7-day free trial on Basic monthly.
+- Live on Basic with SPX, SPY, QQQ, NDX, ES, NQ and NVDA. 7-day free trial on Basic monthly. *(regular)*
 - Dealer positioning is modeled from MSFT's options chain. Not investment advice.
+
+**During the sale.** In each ad group, remove the two headlines marked
+*(regular)* and the description marked *(regular)*, and add the sale ones
+below. Put them back, and take the sale ones out, when the ads return in
+January.
+
+SPX ad group:
+
+- Headlines: `40% Off Your First Year` (23), `Basic $23.40/mo for 12 Months`
+  (29), `Holiday Sale Ends Dec 31` (24), `40% Off for New Members` (23).
+- Description, in place of the $39 one: `Live levels on 8 symbols, NVDA and
+  MSFT included, 40% off your first year through Dec 31.` (89)
+
+NVDA ad group:
+
+- Headlines: `Live NVDA Levels, 40% Off` (25), `40% Off Your First Year` (23),
+  `Holiday Sale Ends Dec 31` (24), `Basic $23.40/mo for 12 Months` (29).
+- Descriptions: in place of the trial one, `Live on Basic with SPX, SPY, QQQ,
+  NDX, ES, NQ and MSFT. 40% off your first year to Dec 31.` (90), and a
+  fourth: `Holiday sale for new members: 40% off every payment in your first 12
+  months, on any plan.` (89)
+
+MSFT ad group:
+
+- Headlines: `Live MSFT Levels, 40% Off` (25), `40% Off Your First Year` (23),
+  `Holiday Sale Ends Dec 31` (24), `Basic $23.40/mo for 12 Months` (29).
+- Descriptions: in place of the trial one, `Live on Basic with SPX, SPY, QQQ,
+  NDX, ES, NQ and NVDA. 40% off your first year to Dec 31.` (90), and the same
+  fourth as NVDA's (89).
+
+The numbers are character counts: headlines take 30 at most, descriptions 90.
+
+**Optional: a promotion asset** (campaign level), which adds a "40% off" line
+under the ad. Occasion: none. Promotion type: percent discount, 40%. Item:
+`Live gamma levels`. Final URL: the promotion link in section 6. Promotion
+dates: from the day the ads start to December 31, 2026.
 
 The stock pages show the stock's levels first, then the six index products;
 they don't show each other, which is why the stock ads say "Plus SPX, SPY, QQQ
@@ -443,6 +548,20 @@ and NDX" and name the other stock only as part of the paid plan.
   money-back guarantee, except a purchase at a sale price: since the Terms of
   December 3, 2026, those are final. Don't promise the guarantee in an ad that
   runs during a sale.
+- **Holiday sale** (until 11:59 PM ET Thursday, December 31, 2026): 40% off
+  every payment in a new member's first 12 months, on every plan. Basic is
+  $23.40 a month, $45 a quarter or $119.40 a year; Pro is $35.40, $69 or
+  $179.40. New members only: an account that has never held a subscription or
+  a trial. Business-card holders keep their own offer and don't see the sale.
+  Paid today, never with a free trial, and final: no money-back guarantee.
+  Say "40% off your first year". A per-month figure for a quarterly or annual
+  plan ($15, $9.95, $23 or $14.95 a month) needs "billed quarterly" or
+  "billed yearly" next to it. Never mention the trial in a sale ad.
+- **Sale ads run only while the sale does.** Before switching them on, open
+  `/pricing` and `/spx-gamma-levels` in a private window: the first shows the
+  holiday sale banner and sale prices, the second a sale strip at the bottom
+  of the screen. No end date on a sale ad may pass 11:59 PM ET December 31,
+  and the ads that return in January use the regular versions.
 - **Folds of Honor:** "3% of every subscription goes to Folds of Honor", as on
   `/giving`.
 - **No** win rates, no "signals that make money", no customer quotes, and no
@@ -451,27 +570,36 @@ and NDX" and name the other stock only as part of the paid plan.
 
 ## 10. Launch checklist
 
-1. **X Ads Manager.** Pause the four July ads named in section 3 if they are
-   running. In COLD, add X-1, X-2, X-3 and the control; in CONVERT, add X-4 and
-   X-5. Use the images and links above, and set the end date to Friday
-   December 18.
-2. **Reddit.** Create the ads account at ads.reddit.com and add a card. Build the
-   campaign and ad groups from section 3, paste the headlines from section 8 and
-   the links from section 6, schedule it to start Monday December 7 and end
-   Friday December 18, and submit by Friday December 4.
-3. **Google Ads.** Create the account at ads.google.com and switch to Expert
+1. **Turn the holiday sale on first** (`holiday-sale-2026-runbook.md`). Then
+   open `/pricing` and `/spx-gamma-levels` in a private window: the sale
+   banner and sale prices on the first, the sale strip at the bottom of the
+   second. If either is missing, use the regular versions in steps 2 to 4
+   until it shows.
+2. **X Ads Manager.** Pause the four July ads named in section 3 if they are
+   running. In COLD, add X-1, X-2, X-3 and the control with its sale line; in
+   CONVERT, add the `sale` image with X-4S and X-5S, and set the CONVERT ad
+   group's conversion event to `Purchase`. Use the images and links above, and
+   set the end date to Friday December 18.
+3. **Reddit.** Create the ads account at ads.reddit.com and add a card. Build the
+   campaign and ad groups from section 3, paste the sale headlines from section
+   8 and the links from section 6, schedule it to start Monday December 7 and
+   end Friday December 18, and submit by Friday December 4.
+4. **Google Ads.** Create the account at ads.google.com and switch to Expert
    Mode rather than the Smart campaign it suggests. Add billing, and complete
    advertiser verification if Google asks. Build the campaign and the three ad
-   groups from section 3, paste the ads from section 8 with the links from
-   section 6, and set the end date to Friday December 18. If Reddit or Google
-   approval runs past Monday, start the others on time and add the late one
-   when it clears.
-4. **Check the links.** Open one X, one Reddit and one Google link in a private
+   groups from section 3, paste the ads from section 8 with the sale headlines
+   and descriptions in place of the regular ones and the links from section 6,
+   and set the end date to Friday December 18. Add the promotion asset if you
+   want it, ending December 31. If Reddit or Google approval runs past Monday,
+   start the others on time and add the late one when it clears.
+5. **Check the links.** Open one X, one Reddit and one Google link in a private
    window. Each should load the right page; a few minutes later the admin
    "Conversion by Source" table shows a visit under `x`, `reddit` or `google`.
-5. **Calendar reminders:** Mon Dec 14 (mid-test check), Fri Dec 18 after the close
+6. **Calendar reminders:** Mon Dec 14 (mid-test check), Fri Dec 18 after the close
    (pause everything), Mon Dec 28 (read the test), Mon Jan 4 (relaunch the
-   winners).
+   winners in their regular versions: X-4 and X-5 with `offer` and CONVERT
+   back on `TrialStart`, the regular Reddit headlines and founder post line,
+   the regular Google headlines and descriptions, and no promotion asset).
 
 ## 11. Before scaling in January: server capacity
 

@@ -1,6 +1,6 @@
 // Renders every ad in generator.html to a PNG at its upload size, into this folder.
 //
-//   node docs/ad-assets/receipts/render.cjs            # all twelve
+//   node docs/ad-assets/receipts/render.cjs            # all fifteen
 //   node docs/ad-assets/receipts/render.cjs walls      # one ad, three sizes
 //
 // Needs Playwright with Chromium (`npm i -g playwright && npx playwright install chromium`).
@@ -9,7 +9,7 @@
 const path = require('node:path');
 const { chromium } = require('playwright');
 
-const ADS = ['receipts', 'walls', 'map', 'offer'];
+const ADS = ['receipts', 'walls', 'map', 'offer', 'sale'];
 const SIZES = { sq: [1080, 1080], tall: [1080, 1350], wide: [1200, 628] };
 
 (async () => {

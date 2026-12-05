@@ -7,13 +7,13 @@
   One file renders every ad in the "Receipts" campaign. Pick the ad and the size
   with the URL hash, #<ad>-<size>:
 
-    ads:   receipts · walls · map · offer
+    ads:   receipts · walls · map · offer · sale
     sizes: sq   = 1080x1080 (X and Reddit feed, 1:1)
            tall = 1080x1350 (Reddit feed, 4:5)
            wide = 1200x628  (X website card, 1.91:1)
 
   The window must be exactly the size named, e.g. #walls-tall at 1080x1350.
-  `render.mjs` in this folder renders all twelve. Every number on these ads is
+  `render.cjs` in this folder renders all fifteen. Every number on these ads is
   a published one: the wall figures are from
   frontend/content/articles/how-often-do-gamma-walls-break.md, the prices from
   frontend/core/billingPlans.ts. Change either and re-render.
@@ -36,6 +36,8 @@
   body.sq  {--pad:64px; --gap:30px; --logo:70px; --h1:86px; --sub:29px; --pill:17px; --foot:22px; --fine:15px; --rw:430px; --rf:18.5px;}
   body.tall{--pad:72px; --gap:34px; --logo:76px; --h1:98px; --sub:32px; --pill:18px; --foot:24px; --fine:16px; --rw:520px; --rf:18.5px;}
   body.wide{--pad:46px; --gap:18px; --logo:48px; --h1:56px; --sub:20px; --pill:13px; --foot:16px; --fine:11.5px; --rw:360px; --rf:14.6px;}
+  /* The sale receipt has two more lines than the offer's: smaller type keeps it clear of the copy on 4:5. */
+  body.tall #sale{--rf:17px;}
 
   /* frame -------------------------------------------------------------- */
   .ad{display:none;position:fixed;inset:0;padding:var(--pad);gap:var(--gap);overflow:hidden;}
@@ -241,6 +243,42 @@
   </div></div></div>
   <div class="foot"><span class="tags">zerogex.io/pricing</span><span class="cta">Start 7 days free &rarr;</span></div>
   <div class="fine">Free trial on Basic monthly only. Card on file; nothing is charged for 7 days. Not investment advice.</div>
+</section>
+
+<!-- 5. SALE: the offer during the holiday sale (through Dec 31, 2026). Same
+     receipt, the sale price instead of the trial: a sale purchase is paid
+     today, never with a free trial, so this ad never mentions one. Prices:
+     40% off Basic monthly ($39) is $23.40, from core/billingPlans.ts. -->
+<section class="ad split" id="sale">
+  <div class="bg"></div><div class="stripe"></div>
+  <div class="top"><img class="logo" src="zerogex-title.png" alt="ZeroGEX"><span class="pill">Holiday sale</span></div>
+  <div class="copy">
+    <h1><span class="blk">Live dealer gamma.</span><span class="blk hl">40% off.</span></h1>
+    <p class="sub">Your first year, any plan, through December&nbsp;31. <b>Basic is $23.40/mo instead of&nbsp;$39.</b></p>
+  </div>
+  <div class="vis"><div class="rwrap"><div class="receipt">
+    <div class="c brand">ZEROGEX</div>
+    <div class="c dim">BASIC &middot; MONTHLY</div>
+    <div class="c hd">HOLIDAY SALE</div>
+    <hr>
+    <div class="row"><span class="k">Live gamma flip + walls</span><span class="dots"></span><span class="v ok">&check;</span></div>
+    <div class="row"><span class="k">Dealer positioning</span><span class="dots"></span><span class="v ok">&check;</span></div>
+    <div class="row"><span class="k">Options flow</span><span class="dots"></span><span class="v ok">&check;</span></div>
+    <div class="row"><span class="k">SPX SPY QQQ NDX</span><span class="dots"></span><span class="v ok">&check;</span></div>
+    <div class="row"><span class="k">ES NQ NVDA MSFT</span><span class="dots"></span><span class="v ok">&check;</span></div>
+    <hr>
+    <div class="row"><span class="k">Regular</span><span class="dots"></span><span class="v dim"><s>$39/MO</s></span></div>
+    <div class="row big"><span class="k">Months 1&ndash;12</span><span class="dots"></span><span class="v">$23.40/MO</span></div>
+    <div class="row"><span class="k">Due today</span><span class="dots"></span><span class="v">$23.40</span></div>
+    <hr>
+    <div class="c dim">New members. Ends Dec 31.</div>
+    <div class="c dim">3% of every subscription goes</div>
+    <div class="c dim">to Folds of Honor.</div>
+    <div class="barcode" data-seed="9" style="width:52%;margin-left:.2em;"></div>
+    <div class="stamp" style="right:.15em;bottom:.35em;">40% off<br>year one</div>
+  </div></div></div>
+  <div class="foot"><span class="tags">Ends Dec 31 &middot; zerogex.io/pricing</span><span class="cta">Get 40% off &rarr;</span></div>
+  <div class="fine">Holiday sale for new members: 40% off every payment in your first 12 months, on any plan. Charged today, with no free trial at the sale price, and final. Ends 11:59 PM ET, Dec 31, 2026. Not investment advice.</div>
 </section>
 
 <script>
