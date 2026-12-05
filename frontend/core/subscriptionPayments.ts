@@ -294,6 +294,14 @@ export type SubscriptionCharges = {
   // one billing period. On a trial, the first is the period right after the
   // trial: the refer-a-friend first month free stacked onto the Basic monthly
   // trial, or a 100%-off code typed at checkout with a trial.
+  //
+  // A $0 plan-change bill (billing_reason=subscription_update) counts too. A
+  // member who switches plans early in the trial ends it there and then
+  // (app/api/billing/change-plan/route.ts, trial_end 'now'), and the switch
+  // keeps the pending referral or once-only code (core/switchDiscounts.ts), so
+  // that bill is the free period after the trial and the first real charge
+  // comes a period later. On a subscription that has already taken money the
+  // count changes nothing: `charged` rules it out first.
   freeRenewals: number;
 };
 
@@ -313,7 +321,7 @@ export function readSubscriptionCharges(
     if (!message.includes(marker)) continue;
     const amount = message.match(/\bamount=(\d+)\b/)?.[1];
     if (amount == null || Number(amount) > 0) charged = true;
-    else if (/\bbilling_reason=subscription_cycle\b/.test(message)) {
+    else if (/\bbilling_reason=(subscription_cycle|subscription_update)\b/.test(message)) {
       // A delivery the webhook retries after a failure can record the same
       // invoice twice.
       freeRenewals.add(message.match(/^Invoice (\S+) paid for sub /)?.[1] ?? message);
