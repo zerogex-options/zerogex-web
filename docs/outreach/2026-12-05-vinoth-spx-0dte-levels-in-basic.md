@@ -15,7 +15,7 @@ discount's ready", `renderWinbackEmail` in `frontend/core/mailer.ts`):
 > Dealer Positioning, GEX Heatmap, GEX Strike Profile, Volatility, and every
 > other Metrics page.
 
-> **Status:** draft, unsent. No deadline.
+> **Status:** sent Sat Dec 5. Waiting on his reply; see "If he replies".
 
 ## The read
 
