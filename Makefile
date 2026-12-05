@@ -1924,12 +1924,15 @@ AUTH_BACKUP_KEEP ?= 48
 # pruner. The floor is the safety net: even if EVERY archive is older than N
 # days (a stalled backup), the newest K survive. AUTH_BACKUP_KEEP=0 restores the
 # raw mtime-only behavior. Skips cleanly if the dir is absent; per-item rm errors
-# are swallowed so one bad file can't fail the run.
+# are swallowed so one bad file can't fail the run. AUTH_BACKUP_DIR may be a
+# symlink to another volume (prod points it at /data/zerogex-backups/auth), and a
+# plain `find` does not descend into a symlinked start path: it counted 0 and
+# never pruned. Hence `find -H`.
 auth-backups-prune:
 	@if [ ! -d "$(AUTH_BACKUP_DIR)" ]; then \
 		echo "auth-backups: $(AUTH_BACKUP_DIR) not present — skipping"; \
 	else \
-		total=$$(find "$(AUTH_BACKUP_DIR)" -maxdepth 1 -type f -name 'auth-*.db.gz*' 2>/dev/null | wc -l); \
+		total=$$(find -H "$(AUTH_BACKUP_DIR)" -maxdepth 1 -type f -name 'auth-*.db.gz*' 2>/dev/null | wc -l); \
 		if [ "$$total" -le "$(AUTH_BACKUP_KEEP)" ]; then \
 			echo "auth-backups: $$total archive(s) <= keep-floor $(AUTH_BACKUP_KEEP) — nothing pruned"; \
 		else \
