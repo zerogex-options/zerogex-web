@@ -3,7 +3,9 @@
 American English, and each paragraph in the draft is a single line with no hard
 wrapping, so it can be pasted straight into a mail client.
 
-> **Status:** draft, not sent. Run the sale check under "Before sending" first.
+> **Status:** sent (confirmed Sat Dec 5). The sale check passed on Nov 28:
+> account created Nov 27 from chatgpt.com, never held a plan or trial, no
+> Stripe customer. Waiting on his reply; see "If he replies".
 
 ## Thread so far
 
@@ -202,6 +204,11 @@ zerogex.io
 
 ## If he replies
 
+- **He asks for the Black Friday price.** The sale closed at 11:59 PM ET on
+  Tuesday, December 1, and checkout no longer offers it. Don't quote the sale
+  prices in a new reply. If the email reached him after the sale closed,
+  honoring it is your call. No single command does that today, so if you
+  want to, ask Claude for the steps then.
 - **"Can I trial Pro first?"** No Pro trial. The 7-day trial is Basic monthly
   only, and Basic has no API key. Pro's first payment is covered by the 7-day
   money-back guarantee, one refund per customer.
