@@ -77,6 +77,12 @@ addUser.run('user_dup_new', 'duplicate+google@googlemail.com', 'public', '2026-1
   '2026-10-21T18:00:00.000Z', null, null, '2026-11-01T09:00:00.000Z');
 addUser.run('user_other', 'first.last@example.com', 'public', '2026-10-01T12:00:00.000Z', '2026-10-01T12:00:00.000Z',
   null, null, null);
+// Deleted by a member who had paid; deleting canceled the subscription.
+addUser.run('user_deleted', 'gone.member@gmail.com', 'public', '2026-09-15T12:00:00.000Z', '2026-11-20T15:30:00.000Z',
+  'canceled', '2026-09-22T12:00:00.000Z', '2026-11-20T15:30:00.000Z');
+// Deleted, but the cancel never landed: the database still says active.
+addUser.run('user_deleted_billing', 'still.billed@example.com', 'basic', '2026-10-05T12:00:00.000Z',
+  '2026-11-25T10:00:00.000Z', 'active', '2026-10-12T12:00:00.000Z', '2026-11-25T10:00:00.000Z');
 
 const script = fileURLToPath(new URL('../scripts/diagnose-user.mts', import.meta.url));
 
@@ -138,4 +144,35 @@ test('an inbox with no account is still "No user found", and other domains do no
     assert.equal(run.stdout, '');
     assert.equal(run.stderr, `No user found with email ${typed}\n`);
   }
+});
+
+test('a deleted account says so under its creation date, whichever spelling found it', { skip: needsCli }, () => {
+  for (const typed of ['gone.member@gmail.com', 'gonemember+again@gmail.com']) {
+    const run = diagnose(typed);
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /^=== User: gone\.member@gmail\.com ===$/m);
+    assert.match(
+      run.stdout,
+      new RegExp(
+        '^ {2}Account created +2026-09-15T12:00:00\\.000Z\\n' +
+          ' {2}Account deleted +YES — 2026-11-20T15:30:00\\.000Z: cannot sign in, and signing up again with this inbox is refused\\n' +
+          ' {2}Email verified ',
+        'm',
+      ),
+    );
+  }
+  assert.match(diagnose('saffav@gmail.com').stdout, /^ {2}Account deleted +no$/m);
+});
+
+test('a deleted account the database still calls active says to check that billing stopped', { skip: needsCli }, () => {
+  const run = diagnose('still.billed@example.com');
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(
+    run.stdout,
+    new RegExp(
+      "^ {2}Account deleted +YES — 2026-11-25T10:00:00\\.000Z: .*\\n {31}BUT subscription_status is still 'active': " +
+        'deleting cancels the subscription, so check in Stripe that billing stopped$',
+      'm',
+    ),
+  );
 });

@@ -237,6 +237,9 @@ type UserRow = {
   // When a pause ends (the webhook mirrors pause_collection.resumes_at), or
   // NULL when not paused. A paused member has no access.
   paused_until: string | null;
+  // When the member deleted the account, or NULL for a live one. Deleting keeps
+  // the row (app/api/account/delete/route.ts).
+  deleted_at: string | null;
   payment_grace_started_at: string | null;
   payment_grace_reason: string | null;
   first_payment_at: string | null;
@@ -293,7 +296,8 @@ const userColumns = `id, email, tier, created_at, email_verified_at,
           ${col('verified_never_paid_email_sent_at')},
           ${col('reactivation_email_sent_at')},
           ${col('winback_email_sent_at')},
-          ${col('paused_until')}`;
+          ${col('paused_until')},
+          ${col('deleted_at')}`;
 
 const rows = querySqlite<UserRow>(
   dbPath,
@@ -386,6 +390,23 @@ header(`User: ${user.email}`);
 kv('ID', user.id);
 kv('Tier', user.tier ?? 'public');
 kv('Account created', orDash(user.created_at));
+// Deleting an account keeps the row, so it still turns up here, and nothing
+// else in the report looks any different. A deleted member cannot sign in, and
+// signing up again with any spelling of the inbox is refused with "contact
+// support". Deleting also cancels the subscription, so one the database still
+// calls live means that cancel never landed.
+kv(
+  'Account deleted',
+  user.deleted_at
+    ? `YES — ${user.deleted_at}: cannot sign in, and signing up again with this inbox is refused`
+    : 'no',
+);
+if (user.deleted_at && user.subscription_status && !['canceled', 'incomplete_expired'].includes(user.subscription_status)) {
+  console.log(
+    `                               BUT subscription_status is still '${user.subscription_status}': deleting cancels ` +
+      'the subscription, so check in Stripe that billing stopped',
+  );
+}
 kv('Email verified', orDash(user.email_verified_at));
 // Printed as one line because that is how it gets used: a chargeback asks what
 // the member agreed to and when, and this answers both. A dash means the
