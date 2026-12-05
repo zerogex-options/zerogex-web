@@ -25,7 +25,7 @@ import {
   type LedgerTrialSwitchEvent,
 } from './subscriberBucket.ts';
 import {
-  isSubscriptionPaymentEvidence,
+  isSubscriptionPurchaseEvidence,
   SUBSCRIPTION_PAYMENT_AUDIT_TYPES,
 } from './subscriptionPayments.ts';
 
@@ -84,7 +84,8 @@ function toIsoInstant(createdAt: string): string {
 // Rows proving a payment cleared on a SUBSCRIPTION, oldest-first, for the two
 // views that must see money move: the Subscriber Ledger's Converting -> Full
 // Subscriber step and the Conversion Conveyor's conversion confirmation. Which
-// audit types count — and why the $0 trial-opening invoice does not — is
+// audit rows count — and why neither the $0 trial-opening invoice nor one a
+// discount covered in full does — is isSubscriptionPurchaseEvidence in
 // core/subscriptionPayments.ts.
 //
 // Every paid invoice on a subscription is returned, renewals included. Both
@@ -122,7 +123,11 @@ export function readSubscriptionPayments(
     }>;
   const out: SubscriptionPaymentRow[] = [];
   for (const row of rows) {
-    if (!isSubscriptionPaymentEvidence(row.type, row.message)) continue;
+    // Purchases only, the line the webhook draws before it moves the paid
+    // pointer the chart reads: a $0 invoice a discount covered (a free month
+    // after a trial, a renewal inside a 100%-off code) is not the member's
+    // first payment here either.
+    if (!isSubscriptionPurchaseEvidence(row.type, row.message)) continue;
     const subId = parseSubIdFromMessage(row.message);
     if (!subId) continue;
     out.push({
@@ -298,8 +303,8 @@ export function readSubscriberLedgerRows(
   });
 }
 
-// Every subscription that opened on a free first period (a referral month or a
-// 100%-off code on a plan paid up front), read off the same users column the
+// Every subscription whose first billing period was free (a referral month or a
+// 100%-off code, from signup or after a trial), read off the same users column the
 // headcount chart reads, so the ledger and the chart cannot disagree about where
 // such a member is counted. One per member: the column holds the latest, so an
 // earlier free period of a member who has had two reads as an ordinary paid

@@ -99,6 +99,7 @@ import {
   hasPaidInvoiceAfterOpening,
   isFreeFirstPeriodInvoice,
   isNothingOwedInvoice,
+  startsFreePeriodBeforeFirstPayment,
 } from '@/core/subscriptionPayments';
 import { derivePauseState } from '@/core/subscriptionPause';
 import { classifyPaymentSetup, paymentSetupGateApplies } from '@/core/paymentSetup';
@@ -1930,6 +1931,45 @@ function recordFreeFirstPeriod(invoice: Stripe.Invoice, customerId: string, subI
   }
 }
 
+// The same marker for a subscription that turns free at a renewal rather than
+// opening free: a trial whose first invoice a discount covered in full. The
+// refer-a-friend first month free lands exactly there on the trial plan.
+// Unmarked, that member sat on Converting (a charge in flight) for the whole
+// free month, and a decline of their first real charge counted them as a Full
+// Subscriber. Marked, they count on Free Trial, that decline as Trial Grace, and
+// the free-period reminder (scripts/send-trial-reminders.mts) gives them notice
+// before the first real charge. Which invoices qualify is
+// startsFreePeriodBeforeFirstPayment: never one on a subscription something has
+// already been bought on. Logged and swallowed on failure, like the stamp above.
+function recordFreePeriodBeforeFirstPayment(invoice: Stripe.Invoice, customerId: string, subId: string): void {
+  try {
+    const user = findUserByCustomerId(customerId);
+    if (!user) return;
+    if (
+      !startsFreePeriodBeforeFirstPayment({
+        billingReason: invoice.billing_reason ?? null,
+        amountPaid: invoice.amount_paid,
+        total: invoice.total,
+        invoiceSubscriptionId: subId,
+        currentSubscriptionId: user.stripe_subscription_id,
+        lastPaidSubscriptionId: user.last_paid_subscription_id,
+      })
+    ) {
+      return;
+    }
+    const now = nowIso();
+    getDb()
+      .prepare(`UPDATE users SET free_first_period_subscription_id = ?, updated_at = ? WHERE id = ?`)
+      .run(subId, now, user.id);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'free period stamp failed';
+    logAudit({
+      type: 'free_first_period_stamp_error',
+      message: `Free period on sub ${subId} (invoice ${invoice.id}) not recorded: ${message}`,
+    });
+  }
+}
+
 // Stamp the instant this member's FIRST subscription invoice was actually paid,
 // and report the conversion to the funnel from there.
 //
@@ -1954,6 +1994,8 @@ function recordFreeFirstPeriod(invoice: Stripe.Invoice, customerId: string, subI
 //     member has still paid nothing. Counting it reported a purchase to the ad
 //     platform and the funnel and moved the member onto Full Subscriber, with
 //     no money taken. The first real charge after it is the one that counts.
+//     Until then, a member who has bought nothing on the subscription counts
+//     with the free trials (recordFreePeriodBeforeFirstPayment above).
 // A conversion invoice fully covered by a banked referral credit also settles
 // at $0, but it still counts: it bills the plan's price and the credit pays it,
 // so the month was bought, just not with the member's card. The invoice's total
@@ -1979,11 +2021,16 @@ async function maybeStampFirstPayment(invoice: Stripe.Invoice): Promise<void> {
   // Covered in full by a discount: nothing was bought, so nothing below
   // applies, the per-subscription pointer included. The pointer is what puts a
   // member on Full Subscriber, so moving it here is what promoted someone in
-  // the middle of a free stretch. The cancellation acknowledgment, which needs
-  // to know the invoice SETTLED rather than that money moved, reads the
-  // stripe_invoice_paid row the invoice.paid case writes for every paid invoice
-  // instead (conversionChargeInFlight).
-  if (isNothingOwedInvoice({ amountPaid: invoice.amount_paid, total: invoice.total })) return;
+  // the middle of a free stretch. What it can start is a free period, when
+  // nothing has been bought on the subscription yet: a trial ending into its
+  // free month. The cancellation acknowledgment, which needs to know the invoice
+  // SETTLED rather than that money moved, reads the stripe_invoice_paid row the
+  // invoice.paid case writes for every paid invoice instead
+  // (conversionChargeInFlight).
+  if (isNothingOwedInvoice({ amountPaid: invoice.amount_paid, total: invoice.total })) {
+    recordFreePeriodBeforeFirstPayment(invoice, customerId, subId);
+    return;
+  }
 
   const user = findUserByCustomerId(customerId);
   if (!user) return;
