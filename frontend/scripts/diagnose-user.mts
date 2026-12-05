@@ -393,12 +393,14 @@ kv('Account created', orDash(user.created_at));
 // Deleting an account keeps the row, so it still turns up here, and nothing
 // else in the report looks any different. A deleted member cannot sign in, and
 // signing up again with any spelling of the inbox is refused with "contact
-// support". Deleting also cancels the subscription, so one the database still
-// calls live means that cancel never landed.
+// support". make restore-account brings the account back. Deleting also cancels
+// the subscription, so one the database still calls live means that cancel never
+// landed.
 kv(
   'Account deleted',
   user.deleted_at
-    ? `YES — ${user.deleted_at}: cannot sign in, and signing up again with this inbox is refused`
+    ? `YES — ${user.deleted_at}: cannot sign in, and signing up again with this inbox is refused. ` +
+        'make restore-account brings it back'
     : 'no',
 );
 if (user.deleted_at && user.subscription_status && !['canceled', 'incomplete_expired'].includes(user.subscription_status)) {
