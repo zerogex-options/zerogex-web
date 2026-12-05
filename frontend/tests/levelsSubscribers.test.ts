@@ -370,29 +370,40 @@ test('lookup by email normalizes, and misses return null rather than throwing', 
   assert.equal(getLevelsSubscriberById(''), null);
 });
 
-// ── The Black Friday line ──────────────────────────────────────────────────
-// While the sale is on, the daily levels email carries a sale line for anyone
+// ── The sale line ──────────────────────────────────────────────────────────
+// While a sale is on, the daily levels email carries a sale line for anyone
 // it's for. Which inboxes it is NOT for comes from real account rows, by the
 // same rule as the site's sale banner.
 
-test('the Black Friday line skips every inbox whose account has, or had, a plan', () => {
+test('the sale line skips every inbox whose account has, or had, a plan, or a campaign rate', () => {
   db.exec('DELETE FROM users;');
+  // The business card's campaign (core/campaigns.ts): a code is a campaign once
+  // one of its coupons is configured.
+  process.env.STRIPE_CAMPAIGN_TARGET_MONTHLY = 'card_50_off_12m';
   const at = T0.toISOString();
   const add = (
     id: string,
     email: string,
     tier: string,
-    extra: { sub?: string; status?: string; welcome?: boolean; lapsed?: boolean; deleted?: boolean } = {},
+    extra: {
+      sub?: string;
+      status?: string;
+      welcome?: boolean;
+      lapsed?: boolean;
+      deleted?: boolean;
+      ref?: string;
+    } = {},
   ) =>
     db
       .prepare(
         `INSERT INTO users (id, email, tier, created_at, updated_at, stripe_subscription_id,
-                            subscription_status, paid_welcome_email_sent_at, subscription_lapsed, deleted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                            subscription_status, paid_welcome_email_sent_at, subscription_lapsed, deleted_at,
+                            referred_by_code)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id, email, tier, at, at, extra.sub ?? null, extra.status ?? null,
-        extra.welcome ? at : null, extra.lapsed ? 1 : 0, extra.deleted ? at : null,
+        extra.welcome ? at : null, extra.lapsed ? 1 : 0, extra.deleted ? at : null, extra.ref ?? null,
       );
   add('u_free', 'free@x.com', 'public');
   add('u_trial', 'trialing@x.com', 'basic', { sub: 'sub_1', status: 'trialing', welcome: true });
@@ -402,6 +413,8 @@ test('the Black Friday line skips every inbox whose account has, or had, a plan'
   add('u_admin', 'admin@x.com', 'admin');
   add('u_incomplete', 'incomplete@x.com', 'public', { sub: 'sub_2', status: 'incomplete' });
   add('u_deleted', 'deleted@x.com', 'public', { welcome: true, lapsed: true, deleted: true });
+  add('u_card', 'card@x.com', 'public', { ref: 'target' });
+  add('u_friend', 'friend@x.com', 'public', { ref: 'FRIEND42' });
 
   const skip = levelsMailboxesWithoutSale();
   // Has, or had, a plan, or already has the product: the usual paragraph.
@@ -418,5 +431,10 @@ test('the Black Friday line skips every inbox whose account has, or had, a plan'
   assert.equal(skip.has('incomplete@x.com'), false);
   assert.equal(skip.has('deleted@x.com'), false);
   assert.equal(skip.has('stranger@x.com'), false);
+  // Signed up from the business card: the card's rate stands, so no sale line.
+  // A friend's referral code is not a campaign: that member gets the line.
+  assert.equal(skip.has('card@x.com'), true);
+  assert.equal(skip.has('friend@x.com'), false);
+  delete process.env.STRIPE_CAMPAIGN_TARGET_MONTHLY;
   db.exec('DELETE FROM users;');
 });

@@ -30,7 +30,7 @@ Pro, y todos los planes trimestrales y anuales, se facturan al suscribirte - y 
 - El pago se reembolsa íntegramente a la tarjeta con la que pagaste (normalmente aparece en 5-10 días hábiles).
 - Tu suscripción se cancela y el acceso de pago termina en cuanto se emite el reembolso.
 - La garantía está limitada a **un reembolso por cliente** - por cuenta, dirección de correo electrónico o tarjeta - y no cubre las renovaciones.
-- Los precios de oferta son definitivos: una compra a precio de oferta, como la oferta Black Friday, no está cubierta.
+- Los precios de oferta son definitivos: una compra a precio de oferta, como la oferta de fiestas, no está cubierta.
 
 ## Cómo gestionar tu suscripción
 

@@ -551,21 +551,32 @@ test('the reading list always carries the track-record link', () => {
   assert.match(r.html, /zerogex\.io\/track-record/);
 });
 
-// ── The Black Friday line ──────────────────────────────────────────────────
-// While the sale is on, a recipient it's for gets a short sale line in place of
+// ── The sale line ──────────────────────────────────────────────────────────
+// While a sale is on, a recipient it's for gets a short sale line in place of
 // the usual paid-plans paragraph (scripts/send-daily-levels.mts decides who).
 
-const SALE = { percentOff: 50, deadline: 'Tuesday, December 1' };
+const SALE = { name: 'Holiday sale', percentOff: 40, deadline: 'Thursday, December 31' };
 
 test('the sale line replaces the paid-plans paragraph, in both bodies', () => {
   const m = buildDigestModel({ snapshots: ALL_SIX, sessionDate: SESSION, basis: 'prior-session' })!;
   const r = renderDailyLevelsEmail(m, { unsubUrl: 'https://x/u', siteUrl: 'https://zerogex.io', sale: SALE });
-  assert.match(r.text, /Black Friday: every paid plan is 50% off for your first year, through Tuesday, December 1\./);
+  assert.match(r.text, /Holiday sale: every paid plan is 40% off for your first year, through Thursday, December 31\./);
   assert.match(r.text, /See the sale prices: https:\/\/zerogex\.io\/pricing/);
   assert.doesNotMatch(r.text, /Start with a 7-day free trial on Basic/);
-  assert.match(r.html, /<strong>Black Friday:<\/strong> every paid plan is 50% off for your first year, through Tuesday, December 1\./);
+  assert.match(r.html, /<strong>Holiday sale:<\/strong> every paid plan is 40% off for your first year, through Thursday, December 31\./);
   assert.match(r.html, /See the sale prices &rarr;/);
   assert.doesNotMatch(r.html, /7-day free trial on Basic/);
+});
+
+test('the line names whichever sale is on', () => {
+  const m = buildDigestModel({ snapshots: ALL_SIX, sessionDate: SESSION, basis: 'prior-session' })!;
+  const r = renderDailyLevelsEmail(m, {
+    unsubUrl: 'https://x/u',
+    siteUrl: 'https://zerogex.io',
+    sale: { name: 'Black Friday', percentOff: 50, deadline: 'Tuesday, December 1' },
+  });
+  assert.match(r.text, /Black Friday: every paid plan is 50% off for your first year, through Tuesday, December 1\./);
+  assert.match(r.html, /<strong>Black Friday:<\/strong> every paid plan is 50% off/);
 });
 
 test('without the sale, the email is exactly what it was', () => {
@@ -579,5 +590,5 @@ test('without the sale, the email is exactly what it was', () => {
   assert.equal(off.text, before.text);
   assert.equal(off.html, before.html);
   assert.match(before.text, /Start with a 7-day free trial on Basic/);
-  assert.doesNotMatch(before.text, /Black Friday/);
+  assert.doesNotMatch(before.text, /Black Friday|Holiday sale/);
 });

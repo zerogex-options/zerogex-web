@@ -22,7 +22,7 @@ The plan was to open on Black Friday, November 27. It opens early, at midnight o
 - **Never stacks.** At checkout it replaces a referral, partner or business-card discount. Partner commission still accrues, on the sale price.
 - **After the first 12 months** the plan renews at the regular price. Stripe drops the coupon by itself.
 
-The rules live in `frontend/core/blackFridaySale.ts`. Stripe is the source of truth for what is charged, and `make setup-black-friday VERIFY=1` checks the coupon against what the page shows.
+The rules live in `frontend/core/sale.ts` (sale `black_friday_2026`; the file was `blackFridaySale.ts` until the holiday sale, `docs/holiday-sale-2026-runbook.md`). Stripe is the source of truth for what is charged, and `make setup-black-friday VERIFY=1` checks the coupon against what the page shows.
 
 ## 2. Turning it on (before 12:00 AM ET Thursday, November 19)
 
@@ -74,7 +74,7 @@ The free daily levels email carries the sale too, with nothing to run. While the
 | Open it right away, before the start time | Blank out `BLACK_FRIDAY_START_AT=`, then `make restart` and `make setup-black-friday VERIFY=1` |
 | Extend it | Set `BLACK_FRIDAY_END_AT` later (the end of a December day in New York is `T04:59:59Z` on the next date), restart, VERIFY |
 | End it early | Set `BLACK_FRIDAY_END_AT` to a past time, restart |
-| Change the 50% | A code change (`BLACK_FRIDAY_SALE` in `core/blackFridaySale.ts`) plus a new coupon (`COUPON_ID=...`). Ask for it; don't just make a different coupon, or checkout would charge a price the page doesn't show |
+| Change the 50% | A code change (`SALES` in `core/sale.ts`) plus a new coupon (`COUPON_ID=...`). Ask for it; don't just make a different coupon, or checkout would charge a price the page doesn't show |
 
 **Leave `STRIPE_COUPON_BLACK_FRIDAY` in `.env.local` after the sale.** The end date closes the offer. The coupon line is how a later plan switch recognizes a sale member, so a future public promo can't be stacked on top of their half off.
 

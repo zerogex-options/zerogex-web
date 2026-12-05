@@ -16,7 +16,8 @@ import { randomBytes } from 'crypto';
 import { getDb } from './db.ts';
 import { MARKET_LEVELS_SYMBOLS } from './symbols.ts';
 import { isUnstartedSubscriptionStatus } from './billingUser.ts';
-import { showsSaleBanner } from './blackFridaySale.ts';
+import { showsSaleBanner } from './sale.ts';
+import { normalizeCampaignCode } from './campaigns.ts';
 import { mailboxKey } from './mailboxKey.ts';
 import {
   normalizeEmail,
@@ -417,19 +418,22 @@ export type LevelsSubscriberCounts = {
 
 /** Headline counts for the admin readout and the send script's preamble. */
 /**
- * The inboxes the Black Friday line in the daily levels email is NOT for: every
- * live account checkout wouldn't sell the sale to, by the same rule as the
- * site's sale banner (core/blackFridaySale.ts showsSaleBanner): a current plan
- * or trial, one held before, or a paid tier with no subscription (a comped
- * member, a creator partner). Keyed by mailbox (core/mailboxKey.ts), so a Gmail
- * spelling variant on the levels list still matches its account. An address
- * with no account at all belongs to someone new, so it gets the line.
+ * The inboxes the sale line in the daily levels email is NOT for: every live
+ * account checkout wouldn't sell the sale to, by the same rule as the site's
+ * sale banner (core/sale.ts showsSaleBanner): a current plan or trial, one held
+ * before, a paid tier with no subscription (a comped member, a creator
+ * partner), or an account that signed up through a campaign code (the business
+ * card: its campaign rate stands instead of the sale). Campaign codes are read
+ * from the STRIPE_CAMPAIGN_* env (core/campaigns.ts), so the send script must
+ * have loaded them. Keyed by mailbox (core/mailboxKey.ts), so a Gmail spelling
+ * variant on the levels list still matches its account. An address with no
+ * account at all belongs to someone new, so it gets the line.
  */
 export function levelsMailboxesWithoutSale(): Set<string> {
   const rows = getDb()
     .prepare(
       `SELECT email, tier, stripe_subscription_id, subscription_status,
-              paid_welcome_email_sent_at, subscription_lapsed
+              paid_welcome_email_sent_at, subscription_lapsed, referred_by_code
          FROM users
         WHERE deleted_at IS NULL`,
     )
@@ -440,6 +444,7 @@ export function levelsMailboxesWithoutSale(): Set<string> {
     subscription_status: string | null;
     paid_welcome_email_sent_at: string | null;
     subscription_lapsed: number | null;
+    referred_by_code: string | null;
   }>;
   const out = new Set<string>();
   for (const row of rows) {
@@ -448,6 +453,7 @@ export function levelsMailboxesWithoutSale(): Set<string> {
       hasActiveSubscription:
         !!row.stripe_subscription_id && !isUnstartedSubscriptionStatus(row.subscription_status),
       hasHeldSubscription: row.paid_welcome_email_sent_at != null || row.subscription_lapsed === 1,
+      campaignMember: normalizeCampaignCode(row.referred_by_code) !== null,
     });
     if (!forSale) out.add(mailboxKey(row.email));
   }

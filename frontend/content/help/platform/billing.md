@@ -30,7 +30,7 @@ Pro, and every quarterly and annual plan, is billed when you subscribe - and co
 - The payment is refunded in full to the card you paid with (it usually appears within 5-10 business days).
 - Your subscription is canceled and paid access ends as soon as the refund is issued.
 - The guarantee is limited to **one refund per customer** - per account, email address, or card - and doesn't cover renewals.
-- Sale prices are final: a purchase at a sale price, such as the Black Friday sale, isn't covered.
+- Sale prices are final: a purchase at a sale price, such as the holiday sale, isn't covered.
 
 ## How to manage your subscription
 

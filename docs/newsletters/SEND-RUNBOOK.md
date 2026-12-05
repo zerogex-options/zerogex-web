@@ -13,10 +13,154 @@ self-deleted (`users.deleted_at`) are excluded from every cohort.
 
 ---
 
+## Holiday sale, December 2026 (`--campaign 2026-12-holiday-sale`)
+
+The holiday sale announcement for free members: the Black Friday pair again,
+at 40% off the first year, through Thursday, December 31. There is no code:
+the sale prices are on `/pricing` and checkout applies them
+(`docs/holiday-sale-2026-runbook.md`).
+
+| Campaign | Who | Files | Subject |
+|---|---|---|---|
+| `2026-12-holiday-sale` | Every verified free account that has never held a subscription (a lapsed trial counts as one) and did not sign up through a campaign code, including accounts that verified but never signed in again | `2026-12-holiday-sale-registrants.html` / `.txt` | `Holiday sale: {{SALE_PERCENT}} off your first year of ZeroGEX, through {{SALE_DEADLINE_SHORT}}`, i.e. "Holiday sale: 40% off your first year of ZeroGEX, through December 31" |
+
+**Idempotency key:** `offer_2026_12_holiday_sale`.
+
+**The copy states nothing about the sale by itself.** The rate, the deadline and
+the four prices are filled from the sale module the pricing page and checkout
+read (`core/sale.ts`, sale `holiday_2026`), and from `HOLIDAY_SALE_END_AT`
+(`core/saleEmail.ts`). A real send is refused unless the sale is on right now
+with at least two days left, so nobody clicks through to regular prices. A
+preview can go out before the sale opens.
+
+**Two differences from Black Friday.**
+
+- The sale price is final. From the Terms of 2026-12-03 on, a sale purchase
+  isn't covered by the 7-day money-back guarantee, and the email says so where
+  the Black Friday email offered the guarantee.
+- Campaign signups are left out (see below).
+
+**Who is in, and who is left out.**
+
+- Left out: anyone who has held a subscription, a lapsed trial included.
+  Checkout won't sell them the sale, so the email would promise a price they
+  can't get. The dry run prints how many.
+- Left out: members who signed up through a campaign code (the business
+  card's `TARGET`). Checkout keeps their campaign rate, which is at least as
+  good, and never shows them the sale. The dry run prints how many.
+- Left out: never verified, unsubscribed, deleted. Mail to an address nobody
+  confirmed is what bounces and gets marked as spam, which hurts delivery of
+  every other email.
+- In, unlike the other free-member campaigns: accounts that verified but never
+  signed in again. The others leave them out; a sale is the one email worth
+  sending them. The dry run says so on its "Reach:" line.
+- In: members who signed up through a referral or partner link. The sale
+  replaces their discount at checkout, and it's worth more.
+- In: members who signed up in the last week. The sale is on the pricing page
+  for them anyway.
+
+### When to send
+
+After the sale is on (`make setup-holiday-sale VERIFY=1` ends "no problems",
+and `/pricing` shows the sale banner when you're signed out), and at least a
+week after the last email to free members. The Black Friday last call went out
+on December 1. Check the date:
+
+```
+sqlite3 /var/lib/zerogex/auth.db \
+  "SELECT type, substr(MAX(created_at), 1, 10) AS last_sent, COUNT(*) AS sent
+     FROM audit_events
+    WHERE type LIKE '%_sent' AND message = 'registrants product update sent'
+    GROUP BY type ORDER BY last_sent;"
+```
+
+Tuesday, December 8, in the morning is a good default: a week clear of the
+Black Friday last call, and more than three weeks left in the sale.
+
+### Send
+
+```
+cd frontend
+
+# 1. Cohort, held-back counts, and the sale exactly as the email will state it
+node --experimental-strip-types --no-warnings scripts/send-product-update.mts \
+  --campaign 2026-12-holiday-sale --audience registrants --since 2026-01-01 --dry-run
+
+# 2. One copy to yourself (works before the sale opens); open on desktop and phone
+node --experimental-strip-types --no-warnings scripts/send-product-update.mts \
+  --campaign 2026-12-holiday-sale --audience registrants --since 2026-01-01 \
+  --preview-to Michael@zerogex.io
+
+# 3. First 5 real recipients, then everyone else
+node --experimental-strip-types --no-warnings scripts/send-product-update.mts \
+  --campaign 2026-12-holiday-sale --audience registrants --since 2026-01-01 --send --yes --limit 5
+node --experimental-strip-types --no-warnings scripts/send-product-update.mts \
+  --campaign 2026-12-holiday-sale --audience registrants --since 2026-01-01 --send --yes
+```
+
+### Results
+
+Recipients who started a checkout after the email, and recipients who now
+have a subscription:
+
+```
+sqlite3 /var/lib/zerogex/auth.db \
+  "SELECT COUNT(DISTINCT c.user_id) FROM audit_events c
+     JOIN audit_events s ON s.user_id = c.user_id AND s.type = 'offer_2026_12_holiday_sale_sent'
+    WHERE c.type = 'billing_checkout_started' AND c.created_at > s.created_at;"
+
+sqlite3 /var/lib/zerogex/auth.db \
+  "SELECT COUNT(*) FROM users u
+     JOIN audit_events s ON s.user_id = u.id AND s.type = 'offer_2026_12_holiday_sale_sent'
+    WHERE u.stripe_subscription_id IS NOT NULL;"
+```
+
+### Last call, Thursday, December 31 (`--campaign 2026-12-holiday-sale-last-call`)
+
+A short reminder on the sale's last morning, to the members the announcement
+reached who still have no plan. Files `2026-12-holiday-sale-last-call-registrants.html`
+/ `.txt`; subject "Last day: 40% off your first year of ZeroGEX ends tonight";
+idempotency key `offer_2026_12_holiday_sale_last_call`.
+
+- **Who:** only recipients of `offer_2026_12_holiday_sale`. Anyone who has
+  subscribed or unsubscribed since drops out through the cohort's usual filters.
+- **When:** the copy says the sale ends tonight, so a real send is refused on
+  any day but the sale's last (New York time), and with less than six hours of
+  the sale left. The dry run says "Not today" on any other day. A preview can go
+  out any time. December 31 is New Year's Eve: send it in the morning.
+- **Same rates and prices** as the announcement, filled from the sale, and the
+  same "the sale price is final" line. It also links the trade examples guide,
+  for readers unsure how they'd use ZeroGEX.
+
+```
+cd frontend
+
+# 1. Cohort and the sale as stated (shows "Not today" before December 31)
+node --experimental-strip-types --no-warnings scripts/send-product-update.mts \
+  --campaign 2026-12-holiday-sale-last-call --audience registrants --since 2026-01-01 --dry-run
+
+# 2. One copy to yourself; open on desktop and phone
+node --experimental-strip-types --no-warnings scripts/send-product-update.mts \
+  --campaign 2026-12-holiday-sale-last-call --audience registrants --since 2026-01-01 \
+  --preview-to Michael@zerogex.io
+
+# 3. On December 31: first 5 real recipients, then everyone else
+node --experimental-strip-types --no-warnings scripts/send-product-update.mts \
+  --campaign 2026-12-holiday-sale-last-call --audience registrants --since 2026-01-01 --send --yes --limit 5
+node --experimental-strip-types --no-warnings scripts/send-product-update.mts \
+  --campaign 2026-12-holiday-sale-last-call --audience registrants --since 2026-01-01 --send --yes
+```
+
+Results: the two queries above, with `offer_2026_12_holiday_sale_last_call_sent`
+in place of `offer_2026_12_holiday_sale_sent`.
+
+---
+
 ## Black Friday sale, November 2026 (`--campaign 2026-11-black-friday`)
 
-The sale announcement for free members. There is no code: the sale prices are
-on `/pricing` and checkout applies them (`docs/black-friday-2026-runbook.md`).
+Sent; kept for the record. The sale announcement for free members. There is no
+code: the sale prices are on `/pricing` and checkout applies them
+(`docs/black-friday-2026-runbook.md`).
 
 | Campaign | Who | Files | Subject |
 |---|---|---|---|
@@ -26,7 +170,7 @@ on `/pricing` and checkout applies them (`docs/black-friday-2026-runbook.md`).
 
 **The copy states nothing about the sale by itself.** The rate, the deadline and
 the four prices are filled from the sale module the pricing page and checkout
-read, and from `BLACK_FRIDAY_END_AT` (`core/blackFridayEmail.ts`). A real send
+read, and from `BLACK_FRIDAY_END_AT` (`core/saleEmail.ts`). A real send
 is refused unless the sale is on right now with at least two days left, so
 nobody clicks through to regular prices. A preview can go out before the sale
 opens.
@@ -43,8 +187,9 @@ opens.
   signed in again. The others leave them out; a sale is the one email worth
   sending them. The dry run says so on its "Reach:" line.
 - In, unlike the November code offer: members who signed up through a
-  referral, partner or campaign link. The sale replaces their discount at
-  checkout, so they get it too.
+  referral, partner or campaign link. The sale replaced their discount at
+  checkout, so they got it too. (Since the holiday sale, campaign signups keep
+  their campaign rate and are left out of every sale's cohort.)
 - In: members who signed up in the last week. The sale is on the pricing page
   for them anyway.
 

@@ -15,6 +15,7 @@ const PROMO = 'promo_10_off_12m';
 const CARD_MONTHLY = 'card_50_off_12m';
 const CARD_ANNUAL = 'card_50_off_once';
 const BLACK_FRIDAY = 'bf_50_off_12m';
+const HOLIDAY = 'holiday_40_off_12m';
 
 // The public promo is live: its window is open and both monthly plans carry it.
 process.env.PROMO_END_AT = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
@@ -22,9 +23,10 @@ process.env.STRIPE_COUPON_PROMO_BASIC_MONTHLY = PROMO;
 process.env.STRIPE_COUPON_PROMO_PRO_MONTHLY = PROMO;
 process.env.STRIPE_CAMPAIGN_TARGET_MONTHLY = CARD_MONTHLY;
 process.env.STRIPE_CAMPAIGN_TARGET_ANNUAL = CARD_ANNUAL;
-// The Black Friday coupon (core/blackFridaySale.ts). Configured whether or not
-// the sale window is open: it is how a sale member is recognized afterwards.
+// The sale coupons (core/sale.ts). Configured whether or not a sale window is
+// open: it is how a sale member is recognized afterwards.
 process.env.STRIPE_COUPON_BLACK_FRIDAY = BLACK_FRIDAY;
+process.env.STRIPE_COUPON_HOLIDAY_SALE = HOLIDAY;
 
 function switchTo(tier: 'basic' | 'pro', cadence: 'monthly' | 'quarterly' | 'annual', currentCouponIds: string[]) {
   return planSwitchDiscounts({
@@ -103,4 +105,20 @@ test('a Black Friday member somehow carrying the promo as well has it removed on
   assert.deepEqual(plan.keep, [BLACK_FRIDAY]);
   assert.deepEqual(plan.stale, [PROMO]);
   assert.equal(plan.changed, true);
+});
+
+// The holiday sale's coupon is recognized the same way, after Black Friday's.
+test('a holiday sale member moving Basic → Pro monthly keeps the sale rate and gets no promo on top', () => {
+  const plan = switchTo('pro', 'monthly', [HOLIDAY]);
+  assert.ok(plan);
+  assert.deepEqual(plan.keep, [HOLIDAY]);
+  assert.deepEqual(plan.missing, []);
+  assert.deepEqual(plan.stale, []);
+});
+
+test('a holiday sale member somehow carrying the promo as well has it removed on their next switch', () => {
+  const plan = switchTo('basic', 'monthly', [HOLIDAY, PROMO]);
+  assert.ok(plan);
+  assert.deepEqual(plan.keep, [HOLIDAY]);
+  assert.deepEqual(plan.stale, [PROMO]);
 });

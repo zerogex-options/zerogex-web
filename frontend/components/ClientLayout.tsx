@@ -18,7 +18,7 @@ import DisclaimerModal from './DisclaimerModal';
 import TermsAcceptanceModal from './TermsAcceptanceModal';
 import FoundingLockinModal from './FoundingLockinModal';
 import ProWelcomeModal from './ProWelcomeModal';
-import BlackFridayBar from './BlackFridayBar';
+import SaleBar from './SaleBar';
 import TechnicalSnapshotPrewarm from './TechnicalSnapshotPrewarm';
 import OptionChainPrewarm from './OptionChainPrewarm';
 
@@ -291,9 +291,10 @@ export default function ClientLayout({
     return (
       <>
         {children}
-        {/* The Black Friday bar decides for itself whether to show (the member,
-            the sale and the route); see components/BlackFridayBar.tsx. */}
-        <BlackFridayBar />
+        {/* The sale bar decides for itself whether to show (the visitor, the
+            sale and the route); see components/SaleBar.tsx. No sidebar here,
+            so it runs full width. */}
+        <SaleBar fullWidth />
         {termsModal}
         {disclaimerModal}
         {foundingLockinModal}
@@ -342,7 +343,7 @@ export default function ClientLayout({
       <div className="lg:pl-[var(--zgx-nav-width,0px)]">
         <Footer theme={theme} />
       </div>
-      <BlackFridayBar />
+      <SaleBar />
       {termsModal}
       {disclaimerModal}
       {foundingLockinModal}

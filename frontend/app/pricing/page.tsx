@@ -4,10 +4,9 @@ import {
   BILLING_CADENCES,
   getActivePromoCouponId,
   getActivePromoDeadlineLabel,
-  getBlackFridayWindow,
+  getOpenSale,
   getSellableCadences,
   getTrialPlans,
-  isBlackFridayOpen,
   isSkuSellable,
   priceIdToSku,
   skuHasFreeTrial,
@@ -18,6 +17,7 @@ import { getDb } from '@/core/db';
 import { hasPriorMoneyBackRefund } from '@/core/moneyBackServer';
 import { isReferralProgramEnabled } from '@/core/referrals';
 import { normalizeCampaignCode } from '@/core/campaigns';
+import { saleOfferFrom, type SaleOffer } from '@/core/sale';
 import { REFERRAL_COOKIE_NAME, requireSession } from '@/core/serverAuth';
 import { PUBLISHER_REF, SITE_URL } from '@/core/articleRegistry';
 import { pricingJsonLd } from '@/core/pricingJsonLd';
@@ -37,13 +37,14 @@ function trialProUpgradeUntilNow(
   return isTrialProUpgradeOpen({ status, current: currentPlan, trialEndMs, nowMs: Date.now() }) ? periodEndIso : null;
 }
 
-// When the Black Friday sale ends, while it is on (core/blackFridaySale.ts); null
-// otherwise. The same check checkout applies, so the page shows the sale price
-// exactly when checkout would charge it. Outside the component so the render
-// reads no clock.
-function blackFridayEndsAtNow(): string | null {
-  const saleWindow = getBlackFridayWindow();
-  return saleWindow && isBlackFridayOpen() ? new Date(saleWindow.endMs).toISOString() : null;
+// The sale that is on (core/sale.ts), while it is on; null otherwise. The same
+// check checkout applies, so the page shows a sale price exactly when checkout
+// would charge it. Never for a visitor on a campaign rate (the business card's
+// zgx_ref cookie, or a signed-in account that signed up through a campaign
+// code): checkout keeps their campaign rate instead of the sale. Outside the
+// component so the render reads no clock.
+function saleOfferNow(onCampaignRate: boolean): SaleOffer | null {
+  return onCampaignRate ? null : saleOfferFrom(getOpenSale());
 }
 
 // The switch a member was making when they were sent to add a card, once they
@@ -123,11 +124,14 @@ export default async function PricingPage({
   // Back from adding a card in the middle of a switch: the plan to open.
   let finishSwitch: Sku | null = null;
   let guaranteeUsed = false;
+  // A signed-in account that signed up through a campaign code: checkout reads
+  // the campaign from the account (users.referred_by_code), not the cookie.
+  let accountOnCampaign = false;
   const actor = await requireSession();
   if (actor) {
     const row = getDb()
       .prepare(
-        'SELECT stripe_subscription_id, stripe_price_id, subscription_status, current_period_end FROM users WHERE id = ?',
+        'SELECT stripe_subscription_id, stripe_price_id, subscription_status, current_period_end, referred_by_code FROM users WHERE id = ?',
       )
       .get(actor.user.id) as
       | {
@@ -135,8 +139,10 @@ export default async function PricingPage({
           stripe_price_id: string | null;
           subscription_status: string | null;
           current_period_end: string | null;
+          referred_by_code: string | null;
         }
       | undefined;
+    accountOnCampaign = normalizeCampaignCode(row?.referred_by_code ?? null) !== null;
     if (row?.stripe_subscription_id) {
       currentPlan = row.stripe_price_id ? priceIdToSku(row.stripe_price_id) : null;
       subscriptionStatus = row.subscription_status;
@@ -183,7 +189,7 @@ export default async function PricingPage({
         guaranteeUsed={guaranteeUsed}
         noCardTrial={isNoCardTrialEnabled()}
         finishSwitch={finishSwitch}
-        saleEndsAt={blackFridayEndsAtNow()}
+        sale={saleOfferNow(campaignActive || accountOnCampaign)}
       />
     </>
   );
