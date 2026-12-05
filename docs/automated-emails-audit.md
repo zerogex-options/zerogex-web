@@ -316,10 +316,13 @@ auth/transactional emails, TradeWorkz alerts and wall alerts.
   Also for a trial whose first bill after it a discount covered (the refer-a-friend
   month stacked onto the Basic monthly trial, or a 100%-off code typed at checkout
   with a trial): the trial reminder went out, nothing was charged when the trial
-  ended, and this one goes out before the first real charge a month later.
+  ended, and this one goes out before the first real charge a month later. It also
+  goes out when the member ended the trial early by switching plans in the app with
+  that month or code still pending: the switch keeps it (`core/switchDiscounts.ts`),
+  so the plan-change bill is $0 and the first real charge comes a month later.
   Sent by the same run of `send-trial-reminders.mts`, in the same window, after the
   trial reminders. Who is due: `core/freePeriodReminder.ts`: a billing period on the
-  subscription was free (it opened free, or a renewal on it was settled at $0) and
+  subscription was free (it opened free, or a renewal or plan change on it cost $0) and
   nothing on it has taken money since, read from the paid-invoice records (the
   webhook's `stripe_invoice_paid` audit rows and `stripe_invoice_history`), not from
   `last_paid_subscription_id`, which a $0 renewal can move too. So a code 100% off

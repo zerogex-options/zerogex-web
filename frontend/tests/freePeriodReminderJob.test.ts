@@ -565,6 +565,68 @@ test('a longer free code typed with a trial: "free period", and only before the 
   assert.match(auditRow.message, /; free after the trial; several periods free$/);
 });
 
+test('a trial a plan switch ended early on a free month: listed, reminded once, guarantee stated', { skip: sqlite3Missing }, (t) => {
+  // A Basic monthly trialer with the refer-a-friend month pending switches to
+  // Pro monthly in the app two days in. The switch ends the trial there and
+  // then (app/api/billing/change-plan/route.ts: trial_end 'now', stamped
+  // money_back=1) and keeps the referral month (core/switchDiscounts.ts), so
+  // the plan-change bill is $0. No column marks the free month and no renewal
+  // has been free: only that bill says so. The first real charge, $59, is due
+  // in 48 hours.
+  const f = fixture(t, 'trial-switch-free-month');
+  const id = member(f, 'switched@example.com', {
+    tier: 'pro',
+    subscription_status: 'active',
+    stripe_customer_id: 'cus_free',
+    stripe_subscription_id: 'sub_free',
+    stripe_price_id: 'price_pro_monthly',
+    current_period_end: at(48 * HOUR),
+    created_at: at(-30 * DAY),
+  });
+  audit(f, id, 'stripe_invoice_paid', at(-30 * DAY), `${invoicePaid('in_sw0', 'sub_free', 0, 'subscription_create')} total=0`);
+  audit(f, id, 'stripe_invoice_paid', at(-28 * DAY), `${invoicePaid('in_sw1', 'sub_free', 0, 'subscription_update')} total=0`);
+  // The same switch with nothing pending charged $59 for the new plan: their
+  // first payment, so an ordinary paying member now.
+  const paid = member(f, 'switched-paid@example.com', {
+    tier: 'pro',
+    subscription_status: 'active',
+    stripe_customer_id: 'cus_switched_paid',
+    stripe_subscription_id: 'sub_switched_paid',
+    stripe_price_id: 'price_pro_monthly',
+    current_period_end: at(48 * HOUR),
+    created_at: at(-30 * DAY),
+  });
+  audit(f, paid, 'stripe_invoice_paid', at(-30 * DAY), `${invoicePaid('in_sp0', 'sub_switched_paid', 0, 'subscription_create')} total=0`);
+  audit(f, paid, 'stripe_invoice_paid', at(-28 * DAY), `${invoicePaid('in_sp1', 'sub_switched_paid', 5900, 'subscription_update')} total=5900`);
+
+  const dry = run(f, 'send-trial-reminders.mts', ['--dry-run'], { env: PRICES });
+  assert.equal(dry.status, 0, dry.stderr + dry.stdout);
+  assert.match(dry.stdout, /^Free period: +1 due \(first real charge after a free period\)$/m);
+  assert.match(dry.stdout, /^ {2}- switched@example\.com: free period ends \S+ {2}\[monthly, free after the trial\]$/m);
+  assert.doesNotMatch(dry.stdout, /switched-paid@/, 'paid at the switch: an ordinary paying member');
+  assert.doesNotMatch(dry.stdout, /not sent/, 'nobody else in the window joins the group');
+
+  const first = run(f, 'send-trial-reminders.mts', ['--yes'], stripeAnswers());
+  assert.equal(first.status, 0, first.stderr + first.stdout);
+  assert.match(first.stdout, /^Done\. 1 sent, 0 failed\.$/m);
+  assert.deepEqual(sentTo(f), ['switched@example.com']);
+  const email = emailTo(f, 'switched@example.com');
+  assert.equal(email.subject, 'Your free month of ZeroGEX ends in 2 days');
+  assert.match(email.text, /Your first payment will be charged automatically then, unless you cancel before that\./);
+  assert.match(email.text, /Your paid subscription will begin at \$59\.00\/month using your Visa card ending in 4242\./);
+  // The stamp the switch left: the guarantee covers this first real charge
+  // (core/moneyBackGuarantee.ts), so the email says so.
+  assert.match(email.text, /7-day money-back guarantee: request a full refund from your account page \(https:\/\/zerogex\.test\/account\) within 7 days of the charge\./);
+  assert.doesNotMatch(email.text, /trial/i);
+  assert.equal(column(f, id, 'free_period_reminder_sent_for'), 'sub_free', 'latched to the subscription');
+  assert.equal(column(f, paid, 'free_period_reminder_sent_for'), null);
+
+  const second = run(f, 'send-trial-reminders.mts', ['--yes'], stripeAnswers());
+  assert.equal(second.status, 0, second.stderr + second.stdout);
+  assert.match(second.stdout, /\(1 not sent: already reminded for this subscription\)/);
+  assert.deepEqual(sentTo(f), ['switched@example.com'], 'nobody emailed twice');
+});
+
 test('--render a member in their free month after a trial shows the free-month reminder', { skip: sqlite3Missing }, (t) => {
   const f = fixture(t, 'render-trial-free-month');
   const id = trialFreeMonthMember(f, 'referred@example.com');

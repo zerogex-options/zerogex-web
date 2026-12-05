@@ -17,14 +17,15 @@
 // same job (scripts/send-trial-reminders.mts).
 //
 // Due when ALL of these hold:
-//   - The member's next real charge is their first payment on this
-//     subscription (awaitingFirstCharge below): a billing period on it was
-//     free, the first one (users.free_first_period_subscription_id names the
-//     subscription) or a later one (a paid $0 renewal, which on a trial is the
-//     period right after it), and no invoice on it has taken money since. What
-//     has taken money, and which renewals were free, is read from the payment
-//     records (readSubscriptionCharges in core/subscriptionPayments.ts). Not
-//     from users.last_paid_subscription_id, the admin headcount's pointer
+//   - The member's next real charge is their first payment on this subscription
+//     (awaitingFirstCharge below): a billing period on it was free, the first
+//     one (users.free_first_period_subscription_id names the subscription) or a
+//     later one (a paid $0 renewal, which on a trial is the period right after
+//     it, or the $0 plan-change bill that ends a trial when the member switches
+//     plans early in it), and no invoice on it has taken money since. What has
+//     taken money, and which bills were free, is read from the payment records
+//     (readSubscriptionCharges in core/subscriptionPayments.ts), not from
+//     users.last_paid_subscription_id, the admin headcount's pointer
 //     (inUnpaidFreeFirstPeriod in core/subscriberBucket.ts): it moves for a $0
 //     renewal account credit paid, and before the webhook learned to skip them
 //     it moved for one a discount covered too, with the member's first real
