@@ -1161,6 +1161,12 @@ function initDb(): DatabaseSync {
   ensureColumn('users', 'no_card_trial_subscription_id', 'TEXT');
   ensureColumn('users', 'no_card_trial_card_added_at', 'TEXT');
 
+  // The weekly free levels email to free accounts (core/freeWeekly.ts,
+  // scripts/send-free-weekly.mts): when this account was last sent it. Not a
+  // one-shot latch: it spaces the sends (weekly, or about monthly for a quiet
+  // account), and the script stamps it just before each send.
+  ensureColumn('users', 'free_weekly_sent_at', 'TEXT');
+
   // ── 7-day money-back guarantee ledger ─────────────────────────────────────
   // One row per guarantee refund request, keyed by the subscription it
   // refunds. Two jobs:

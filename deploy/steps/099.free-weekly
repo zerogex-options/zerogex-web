@@ -1,0 +1,168 @@
+#!/bin/bash
+
+# ==============================================
+# Step 099: Weekly Free Levels Email Timer (systemd)
+# ==============================================
+#
+# Installs and enables the weekly free levels email timer (see
+# deploy/systemd/zerogex-web-free-weekly.{service,timer}). The timer fires
+# Sundays at 17:12 America/New_York and runs `make free-weekly AUTO=1`.
+#
+# NOTHING GOES TO ACCOUNTS UNTIL YOU SAY SO. Until FREE_WEEKLY_LIVE=1 is set in
+# frontend/.env.local, AUTO=1 mails ONE preview to the operator each Sunday and
+# nothing else. Going live is that one line plus MARKETING_POSTAL_ADDRESS; a
+# live run without the address refuses and the failure alert says why.
+# docs/free-weekly-email.md has the whole procedure.
+#
+# Persistent=false, like the daily levels timer: a missed Sunday is skipped,
+# never replayed mid-week as "the week ahead".
+#
+# Idempotent: safe to re-run.
+
+set -e
+
+# Re-point HOME when run directly under `sudo`.
+if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER:-}" != "root" ]; then
+    STEP_SUDO_HOME="$(getent passwd "$SUDO_USER" | cut -d: -f6)"
+    [ -n "$STEP_SUDO_HOME" ] && export HOME="$STEP_SUDO_HOME"
+fi
+[ -z "${HOME:-}" ] && export HOME="/home/ubuntu"
+
+type log >/dev/null 2>&1 || log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
+
+log "Weekly Free Levels Email Timer Setup"
+
+APP_DIR="$HOME/zerogex-web"
+SYSTEMD_SOURCE="$APP_DIR/deploy/systemd"
+SYSTEMD_TARGET="/etc/systemd/system"
+UNIT="zerogex-web-free-weekly"
+ENV_FILE="$APP_DIR/frontend/.env.local"
+
+# --- Preconditions ---------------------------------------------------
+if [ ! -d "$SYSTEMD_SOURCE" ]; then
+    log "  ✗ systemd source dir not found: $SYSTEMD_SOURCE"
+    exit 1
+fi
+for f in "${UNIT}.service" "${UNIT}.timer"; do
+    if [ ! -f "$SYSTEMD_SOURCE/$f" ]; then
+        log "  ✗ missing unit file: $SYSTEMD_SOURCE/$f"
+        exit 1
+    fi
+done
+
+if [ -s "$HOME/.nvm/nvm.sh" ]; then
+    log "  ✓ nvm present at $HOME/.nvm/nvm.sh"
+else
+    log "  ✗ nvm not found at $HOME/.nvm/nvm.sh — run step 020.nodejs first"
+    exit 1
+fi
+
+# --- Env soft-check ---------------------------------------------------
+warn_missing_env() {
+    local key="$1"
+    local value
+    value=$(grep -E "^${key}=" "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"' | tr -d "'")
+    if [ -z "$value" ]; then
+        log "  ⚠ $key is unset in $ENV_FILE — timer will install but sends will error until set"
+    else
+        log "  ✓ $key is set"
+    fi
+}
+# Some keys have an accepted alias. Warn only when EVERY spelling is absent,
+# otherwise the step reports a missing token that the script is reading
+# perfectly well — and an operator who believes it may "fix" it by adding a
+# second, wrong value alongside the working one.
+warn_missing_env_any() {
+    local key
+    for key in "$@"; do
+        local value
+        value=$(grep -E "^${key}=" "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"' | tr -d "'")
+        if [ -n "$value" ]; then
+            log "  ✓ $key is set"
+            return 0
+        fi
+    done
+    log "  ⚠ none of [$*] are set in $ENV_FILE — timer will install but sends will error until one is"
+}
+
+if [ -f "$ENV_FILE" ]; then
+    warn_missing_env RESEND_API_KEY
+    warn_missing_env RESEND_FROM_EMAIL
+    warn_missing_env NEXT_PUBLIC_APP_URL
+    warn_missing_env_any ZEROGEX_API_TOKEN ZEROGEX_API_KEY
+    # Every copy carries a signed unsubscribe link and a signed join link.
+    warn_missing_env ZEROGEX_END_USER_TOKEN_SECRET
+    # Not needed for the Sunday preview; required before FREE_WEEKLY_LIVE=1.
+    warn_missing_env MARKETING_POSTAL_ADDRESS
+    LIVE=$(grep -E "^FREE_WEEKLY_LIVE=" "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"' | tr -d "'")
+    if [ "$LIVE" = "1" ]; then
+        log "  ✓ FREE_WEEKLY_LIVE=1: the Sunday run sends to free accounts"
+    else
+        log "  • FREE_WEEKLY_LIVE is not 1: the Sunday run mails ONE preview to the operator only"
+    fi
+else
+    log "  ⚠ $ENV_FILE not found — step 030 should have created it"
+fi
+
+# --- Install + enable the units --------------------------------------
+log "  → Installing ${UNIT}.{service,timer}..."
+sudo cp "$SYSTEMD_SOURCE/${UNIT}.service" "$SYSTEMD_TARGET/"
+sudo cp "$SYSTEMD_SOURCE/${UNIT}.timer"   "$SYSTEMD_TARGET/"
+
+# --- Sandbox drop-in for AUTH_DB_PATH --------------------------------
+# ProtectSystem=strict would otherwise block the last_sent_at UPDATE and the
+# audit row whenever AUTH_DB_PATH lives outside the repo — which it does here
+# (/var/lib/zerogex). The failure mode is nasty and silent in one direction:
+# Resend succeeds, the write errors read-only, and the mail went out anyway.
+DROPIN_DIR="$SYSTEMD_TARGET/${UNIT}.service.d"
+DROPIN="$DROPIN_DIR/auth-db-path.conf"
+AUTH_DB_PATH=""
+if [ -f "$ENV_FILE" ]; then
+    AUTH_DB_PATH=$(grep -E "^AUTH_DB_PATH=" "$ENV_FILE" 2>/dev/null \
+        | head -1 | cut -d= -f2- | tr -d '"' | tr -d "'")
+fi
+if [ -n "$AUTH_DB_PATH" ] && [[ "$AUTH_DB_PATH" == /* ]]; then
+    AUTH_DB_DIR=$(dirname "$AUTH_DB_PATH")
+    log "  → Writing sandbox drop-in (ReadWritePaths=$AUTH_DB_DIR)..."
+    sudo mkdir -p "$DROPIN_DIR"
+    sudo tee "$DROPIN" >/dev/null <<EOF
+[Service]
+ReadWritePaths=$AUTH_DB_DIR
+EOF
+    log "     ✓ drop-in installed at $DROPIN"
+else
+    if [ -f "$DROPIN" ]; then
+        log "  → Removing stale drop-in (AUTH_DB_PATH unset or relative)..."
+        sudo rm -f "$DROPIN"
+        sudo rmdir "$DROPIN_DIR" 2>/dev/null || true
+    fi
+    log "  → AUTH_DB_PATH absolute path unset; using unit-default ReadWritePaths"
+fi
+
+sudo systemctl daemon-reload
+
+log "  → Enabling ${UNIT}.timer (Sundays 17:12 ET, Persistent=false)..."
+if sudo systemctl enable --now "${UNIT}.timer" 2>/dev/null; then
+    NEXT=$(systemctl list-timers --no-pager --no-legend "${UNIT}.timer" 2>/dev/null | awk '{print $1, $2}')
+    log "     ✓ ${UNIT}.timer enabled (next run: ${NEXT:-unknown})"
+else
+    log "     ✗ ${UNIT}.timer failed to enable"
+    exit 1
+fi
+
+# Deliberately NO test run: the service's ExecStart is the real AUTO=1 path.
+# Use `make free-weekly DRY_RUN=1` to see who is due, by hand.
+
+log ""
+log "Weekly free levels email timer setup complete!"
+log ""
+log "Summary:"
+log "  ✓ ${UNIT}.timer enabled (Sundays 17:12 America/New_York)"
+log "  ✓ Persistent=false — a missed Sunday is skipped, never replayed mid-week"
+log "  ✓ Until FREE_WEEKLY_LIVE=1: ONE preview to the operator, nothing to accounts"
+log ""
+log "Useful commands:"
+log "  • systemctl list-timers ${UNIT}.timer                       - next/last run"
+log "  • cd $APP_DIR && make free-weekly DRY_RUN=1                 - who is due, and the body"
+log "  • cd $APP_DIR && make free-weekly PREVIEW_TO=you@example.com - one sample copy"
+log "  • journalctl -u ${UNIT} -n 80                               - recent run logs"

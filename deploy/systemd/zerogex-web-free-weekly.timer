@@ -1,0 +1,21 @@
+[Unit]
+Description=ZeroGEX weekly free levels email timer (Sundays 17:12 ET)
+
+[Timer]
+# 17:12 Eastern every Sunday: the week-ahead levels, before the futures open at
+# 18:00 ET. The timezone is explicit, not a UTC hour, so it stays 17:12 ET
+# across DST instead of drifting an hour twice a year.
+#
+# WHY :12. Clear of cancellation-alerts (:07/:22/:37/:52), verify-reminders
+# (:20), money-back-sweep (:25), verified-never-paid (:30), the signup alarm
+# (:35) and the hourly auth backup (:00), in both halves of the year.
+OnCalendar=Sun 17:12:00 America/New_York
+RandomizedDelaySec=2m
+
+# PERSISTENT=FALSE. A Sunday missed because the host was down is skipped, not
+# replayed on Monday morning as "the week ahead". The script's own check
+# (market closed, 10:00-21:00 ET) is the second lock.
+Persistent=false
+
+[Install]
+WantedBy=timers.target

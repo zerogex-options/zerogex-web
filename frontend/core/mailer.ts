@@ -3779,14 +3779,34 @@ export async function sendWinbackDigestEmail(
 // reactivation email that follows it: a footer opt-out link plus the one-click
 // List-Unsubscribe header (RFC 8058). scripts/send-verified-never-paid.mts
 // skips anyone already opted out (users.marketing_unsubscribed_at).
-export async function sendVerifiedNeverPaidEmail(
-  to: string,
+/**
+ * The AI-assistant edition of the 2-hour note: a sign-up whose first touch was
+ * ChatGPT (or another assistant, core/aiAssistantSource.ts). They sign up
+ * readily but start a trial and pay at about half the usual rate, so this
+ * edition leads with three free ways to get value, the free levels page, the
+ * daily levels email and the levels inside the assistant itself, and keeps the
+ * trial for the end. `joinUrl` is the signed one-click link to the daily levels
+ * email (core/levelsEmail.ts buildLevelsJoinUrl), or null when the inbox is
+ * already on it or opted out of it.
+ */
+export type VerifiedNeverPaidAssistant = { name: string; joinUrl: string | null };
+
+export type VerifiedNeverPaidEmailOptions = {
   // Signed per-user opt-out link (core/unsubToken.ts buildUnsubUrl).
+  unsubUrl: string;
   // noCardTrial: new Basic trials start without a card (core/noCardTrial.ts,
   // BILLING_NO_CARD_TRIAL), so the trial paragraph says so instead of
   // describing a card on file. The caller reads the flag.
-  opts: { unsubUrl: string; noCardTrial?: boolean },
-) {
+  noCardTrial?: boolean;
+  aiAssistant?: VerifiedNeverPaidAssistant | null;
+};
+
+/** Pure render, so the tests and a preview see exactly what is sent. */
+export function renderVerifiedNeverPaidEmail(opts: VerifiedNeverPaidEmailOptions): {
+  subject: string;
+  text: string;
+  html: string;
+} {
   const subject = 'Quick note from Michael at ZeroGEX';
   const trialParagraph = opts.noCardTrial
     ? "If you've been weighing it up: you can start with a 7-day free trial on Basic with no card at all, or pick any other plan with a 7-day money-back guarantee. The Basic trial asks for nothing up front: if you want to keep it, you add a card before it ends, and if you don't, it simply ends and nothing is ever charged. Any other plan is billed when you subscribe, and if it's not the right fit you can request a full refund from your account page within 7 days of your first payment."
@@ -3796,6 +3816,96 @@ export async function sendVerifiedNeverPaidEmail(
   // consistent "start your trial" story.
   const pricingUrl = `${getAppUrl()}/pricing?trial=1`;
   const safePricingUrl = escapeHtml(pricingUrl);
+  const footerText = [
+    '\u2014',
+    "You're receiving this because you created a ZeroGEX account. Unsubscribe from emails like this:",
+    opts.unsubUrl,
+  ];
+  const footerHtml = `<p style="font-size: 12px; color: #999; margin-top: 28px; border-top: 1px solid #eee; padding-top: 14px; line-height: 1.5;">
+        You're receiving this because you created a ZeroGEX account.
+        <a href="${escapeHtml(opts.unsubUrl)}" style="color: #999; text-decoration: underline;">Unsubscribe from emails like this</a>.
+      </p>`;
+
+  const assistant = opts.aiAssistant ?? null;
+  if (assistant) {
+    const site = getAppUrl();
+    // MCP connectors are a ChatGPT and Claude feature; for any other assistant
+    // the step names the two it works in.
+    const inside = assistant.name === 'ChatGPT' || assistant.name === 'Claude' ? assistant.name : 'ChatGPT or Claude';
+    const steps: Array<{ lead: string; links: Array<{ href: string; label: string; before?: string }> }> = [
+      {
+        lead: "Today's levels: the gamma flip, call wall, put wall and max pain for SPX, SPY, QQQ, NDX, ES and NQ, on one page.",
+        links: [
+          { href: `${site}/spx-gamma-levels`, label: "See today's levels" },
+          {
+            href: `${site}/education/how-to-read-a-gamma-flip`,
+            label: 'How to read a gamma flip',
+            before: 'New to gamma levels? This short read explains what the flip and the walls mean:',
+          },
+        ],
+      },
+      ...(assistant.joinUrl
+        ? [{
+            lead: 'The same levels in your inbox before every open. One click:',
+            links: [{ href: assistant.joinUrl, label: 'Send me the daily levels' }],
+          }]
+        : []),
+      {
+        lead: `The levels inside ${inside}. Add our free connector and it reads the real numbers instead of guessing at them:`,
+        links: [{ href: `${site}/education/gamma-levels-in-claude`, label: `Set it up in ${inside}` }],
+      },
+    ];
+
+    const text = [
+      'Hello,',
+      '',
+      `I'm Michael, the founder of ZeroGEX. Looks like ${assistant.name} pointed you our way, so here are the quickest ways to get something out of it, all free:`,
+      '',
+      ...steps.flatMap((step, i) => [
+        `${i + 1}. ${step.lead}`,
+        ...step.links.flatMap((l) => (l.before ? [`   ${l.before}`, `   ${l.href}`] : [`   ${l.href}`])),
+        '',
+      ]),
+      `When you want the live picture, levels that move with the market plus dealer flow and the signals, that's what the paid plans add. ${trialParagraph}`,
+      pricingUrl,
+      '',
+      'If you have a question, just hit reply. I read every message myself.',
+      '',
+      'Best,',
+      'Michael',
+      'Founder, ZeroGEX',
+      '',
+      ...footerText,
+    ].join('\n');
+
+    const stepsHtml = steps
+      .map(
+        (step, i) => `<p style="margin: 0 0 14px;"><strong>${i + 1}.</strong> ${escapeHtml(step.lead)}<br>${step.links
+          .map((l) =>
+            l.before
+              ? `<span style="color:#555;">${escapeHtml(l.before)}</span> <a href="${escapeHtml(l.href)}" style="color:#12283c; font-weight:600;">${escapeHtml(l.label)} &rarr;</a>`
+              : `<a href="${escapeHtml(l.href)}" style="color:#12283c; font-weight:600;">${escapeHtml(l.label)} &rarr;</a>`,
+          )
+          .join('<br>')}</p>`,
+      )
+      .join('\n      ');
+
+    const html = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #1a1a1a; max-width: 560px; margin: 0 auto; padding: 24px; line-height: 1.5;">
+      <p>Hello,</p>
+      <p>I'm Michael, the founder of ZeroGEX. Looks like ${escapeHtml(assistant.name)} pointed you our way, so here are the quickest ways to get something out of it, all free:</p>
+      ${stepsHtml}
+      <p>When you want the live picture, levels that move with the market plus dealer flow and the signals, that's what the paid plans add. ${escapeHtml(trialParagraph)}</p>
+      <p style="margin: 24px 0;">
+        <a href="${safePricingUrl}" style="display: inline-block; padding: 12px 20px; background: #f5b400; color: #000; font-weight: 600; text-decoration: none; border-radius: 8px;">See the plans</a>
+      </p>
+      <p>If you have a question, just hit reply. I read every message myself.</p>
+      <p>Best,<br>Michael<br>Founder, ZeroGEX</p>
+      ${footerHtml}
+    </div>
+  `.trim();
+    return { subject, text, html };
+  }
 
   const text = [
     'Hello,',
@@ -3815,9 +3925,7 @@ export async function sendVerifiedNeverPaidEmail(
     'Michael',
     'Founder, ZeroGEX',
     '',
-    '\u2014',
-    "You're receiving this because you created a ZeroGEX account. Unsubscribe from emails like this:",
-    opts.unsubUrl,
+    ...footerText,
   ].join('\n');
 
   const html = `
@@ -3831,13 +3939,15 @@ export async function sendVerifiedNeverPaidEmail(
       </p>
       <p>Either way, thanks for giving ZeroGEX a look.</p>
       <p>Best,<br>Michael<br>Founder, ZeroGEX</p>
-      <p style="font-size: 12px; color: #999; margin-top: 28px; border-top: 1px solid #eee; padding-top: 14px; line-height: 1.5;">
-        You're receiving this because you created a ZeroGEX account.
-        <a href="${escapeHtml(opts.unsubUrl)}" style="color: #999; text-decoration: underline;">Unsubscribe from emails like this</a>.
-      </p>
+      ${footerHtml}
     </div>
   `.trim();
 
+  return { subject, text, html };
+}
+
+export async function sendVerifiedNeverPaidEmail(to: string, opts: VerifiedNeverPaidEmailOptions) {
+  const { subject, text, html } = renderVerifiedNeverPaidEmail(opts);
   const client = getClient();
   const result = await client.emails.send({
     from: getFromAddress(),

@@ -1,9 +1,11 @@
 'use client';
 
-import { useId, useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useId, useState, type CSSProperties, type FormEvent } from 'react';
 import { Check, Mail } from 'lucide-react';
 
+import { getCsrfToken } from '@/core/csrfClient';
 import { MARKET_LEVELS_SYMBOLS } from '@/core/symbols';
+import { useAuthSession } from '@/hooks/useAuthSession';
 import { capture } from '@/core/telemetry/posthog-client';
 import { TelemetryEvent } from '@/core/telemetry/events';
 import { readUtmParams } from '@/core/telemetry/utm';
@@ -23,6 +25,12 @@ import { readUtmParams } from '@/core/telemetry/utm';
 // WHY IT ASKS FOR SO LITTLE. One field. No name, no symbol picker, no account.
 // Every additional input costs conversions, and none of them are needed: the
 // digest covers all six tickers, and a subscriber is not a user.
+//
+// SIGNED IN, IT ASKS FOR NOTHING. A signed-in member with a verified address
+// gets one button instead of the form: the address is already proven, so there
+// is no confirmation email either (/api/account/levels-email, and
+// core/levelsSubscribers.ts subscribeAccountToLevels for why). A member who
+// already gets the email is told so instead of being asked again.
 
 type Props = {
   /** The page's primary ticker — copy and telemetry only. */
@@ -30,6 +38,8 @@ type Props = {
 };
 
 type Status = 'idle' | 'submitting' | 'done' | 'error';
+
+type AccountLevels = { status: 'active' | 'pending' | 'unsubscribed' | 'none'; symbol: string | null };
 
 const cardStyle: CSSProperties = {
   padding: '26px',
@@ -82,6 +92,63 @@ export default function LevelsEmailSignup(props: Props) {
   const [website, setWebsite] = useState(''); // honeypot
   const [status, setStatus] = useState<Status>('idle');
   const [message, setMessage] = useState('');
+
+  // Signed-in mode. Only a verified address qualifies; everyone else keeps
+  // the form, whose confirmation email does the proving.
+  const { data: auth } = useAuthSession();
+  const accountEmail = auth?.authenticated && auth.user?.emailVerified ? auth.user.email : null;
+  const [account, setAccount] = useState<AccountLevels | null>(null);
+  const [useForm, setUseForm] = useState(false);
+  const [joined, setJoined] = useState(false);
+
+  useEffect(() => {
+    if (!accountEmail) return;
+    let cancelled = false;
+    fetch('/api/account/levels-email', { credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { ok?: boolean; status?: AccountLevels['status']; symbol?: string | null } | null) => {
+        if (!cancelled && d?.ok && d.status) setAccount({ status: d.status, symbol: d.symbol ?? null });
+      })
+      .catch(() => {
+        /* the one-click button still works without the status */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [accountEmail]);
+
+  async function onJoin() {
+    if (status === 'submitting') return;
+    setStatus('submitting');
+    setMessage('');
+    capture(TelemetryEvent.LevelsEmailSubmitted, { symbol, page: pageSymbol, signedIn: true, ...readUtmParams() });
+    try {
+      const token = await getCsrfToken();
+      const response = await fetch('/api/account/levels-email', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', ...(token ? { 'x-csrf-token': token } : {}) },
+        body: JSON.stringify({ symbol, source: `/${pageSymbol.toLowerCase()}-gamma-levels` }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!response.ok || !data.ok) {
+        if (data.error === 'verify-email') {
+          // Unverified after all (a stale session): fall back to the form.
+          setUseForm(true);
+          setStatus('idle');
+          return;
+        }
+        setStatus('error');
+        setMessage('Something went wrong on our end. Please try again in a moment.');
+        return;
+      }
+      setJoined(true);
+      setStatus('done');
+    } catch {
+      setStatus('error');
+      setMessage('Could not reach the server. Please check your connection and try again.');
+    }
+  }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -138,6 +205,132 @@ export default function LevelsEmailSignup(props: Props) {
     }
   }
 
+  const badge = (
+    <div
+      style={{
+        display: 'inline-flex', alignItems: 'center', alignSelf: 'flex-start', gap: 8,
+        fontSize: 11, fontWeight: 700, letterSpacing: '0.16em', textTransform: 'uppercase',
+        color: 'var(--color-brand-primary)',
+        border: '1px solid color-mix(in srgb, var(--color-brand-primary) 27%, transparent)',
+        background: 'color-mix(in srgb, var(--color-brand-primary) 8%, transparent)',
+        borderRadius: 999, padding: '5px 14px',
+      }}
+    >
+      <Mail size={12} aria-hidden="true" /> Free daily email
+    </div>
+  );
+
+  const symbolPicker = (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+      <span style={{ fontSize: 13, color: 'var(--color-text-secondary)' }}>Lead with</span>
+      {/* A row of buttons rather than a <select>: six options is few enough
+          to show at once, and a visible row makes the default obvious. The
+          chosen ticker heads the email's subject, table and paste block;
+          the other five still appear underneath. */}
+      <div role="radiogroup" aria-label="Preferred symbol" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        {MARKET_LEVELS_SYMBOLS.map((s) => {
+          const selected = s === symbol;
+          return (
+            <button
+              key={s}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              onClick={() => setSymbol(s)}
+              disabled={status === 'submitting'}
+              style={{
+                padding: '5px 12px',
+                fontSize: 13,
+                fontWeight: 700,
+                cursor: 'pointer',
+                borderRadius: 999,
+                border: `1px solid ${selected ? 'var(--color-brand-primary)' : 'var(--border-default)'}`,
+                background: selected ? 'var(--color-brand-primary)' : 'transparent',
+                color: selected ? '#10202c' : 'var(--color-text-secondary)',
+              }}
+            >
+              {s}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  if (accountEmail && !useForm && (joined || account?.status === 'active')) {
+    return (
+      <section aria-labelledby="levels-email-heading" className="zg-panel" style={cardStyle}>
+        <h2
+          id="levels-email-heading"
+          style={{
+            margin: 0, fontSize: 20, fontWeight: 800, letterSpacing: '-0.3px',
+            color: 'var(--color-text-primary)', display: 'flex', alignItems: 'center', gap: 10,
+          }}
+        >
+          <Check size={20} style={{ color: 'var(--color-bull)' }} aria-hidden="true" />
+          {joined ? "You're on the list" : 'You get these levels by email'}
+        </h2>
+        <p style={{ margin: 0, fontSize: 14, lineHeight: 1.6, color: 'var(--color-text-secondary)', maxWidth: 660 }}>
+          {joined
+            ? 'Your first levels email arrives before the open on the next trading day'
+            : 'They arrive before the open each trading day'}
+          {' '}at <strong>{accountEmail}</strong>, {joined ? symbol : (account?.symbol ?? symbol)} first. Every one has an
+          unsubscribe link at the bottom.
+        </p>
+      </section>
+    );
+  }
+
+  if (accountEmail && !useForm) {
+    return (
+      <section aria-labelledby="levels-email-heading" className="zg-panel" style={cardStyle}>
+        {badge}
+        <h2
+          id="levels-email-heading"
+          style={{ margin: 0, fontSize: 20, fontWeight: 800, letterSpacing: '-0.3px', color: 'var(--color-text-primary)' }}
+        >
+          Get these levels before the open
+        </h2>
+        <p style={{ margin: 0, fontSize: 14, lineHeight: 1.6, color: 'var(--color-text-secondary)', maxWidth: 660 }}>
+          One email each trading morning with the gamma flip, call wall, put wall, max pain and net GEX for SPX, SPY,
+          QQQ, NDX, ES and NQ&nbsp;- formatted to paste straight into the free TradingView script. Free with your
+          account.
+        </p>
+        {symbolPicker}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
+          <button
+            type="button"
+            onClick={onJoin}
+            disabled={status === 'submitting'}
+            className="zg-btn zg-btn--primary"
+            style={{ padding: '11px 20px', fontSize: 14 }}
+          >
+            {status === 'submitting' ? 'Adding you…' : `Send them to ${accountEmail}`}
+          </button>
+          <button
+            type="button"
+            onClick={() => setUseForm(true)}
+            style={{
+              background: 'none', border: 0, padding: 0, cursor: 'pointer', fontSize: 13,
+              color: 'var(--color-text-secondary)', textDecoration: 'underline',
+            }}
+          >
+            Use a different address
+          </button>
+        </div>
+        {status === 'error' && (
+          <p role="alert" style={{ margin: 0, fontSize: 13, color: 'var(--color-bear)' }}>
+            {message}
+          </p>
+        )}
+        <p style={{ margin: 0, fontSize: 12, color: 'var(--color-text-secondary)', opacity: 0.8 }}>
+          Free, ~15-minute-delayed levels&nbsp;- {symbol} first, all six tickers included. Unsubscribe from the bottom
+          of any email.
+        </p>
+      </section>
+    );
+  }
+
   if (status === 'done') {
     return (
       <section aria-labelledby="levels-email-heading" className="zg-panel" style={cardStyle}>
@@ -164,18 +357,7 @@ export default function LevelsEmailSignup(props: Props) {
 
   return (
     <section aria-labelledby="levels-email-heading" className="zg-panel" style={cardStyle}>
-      <div
-        style={{
-          display: 'inline-flex', alignItems: 'center', alignSelf: 'flex-start', gap: 8,
-          fontSize: 11, fontWeight: 700, letterSpacing: '0.16em', textTransform: 'uppercase',
-          color: 'var(--color-brand-primary)',
-          border: '1px solid color-mix(in srgb, var(--color-brand-primary) 27%, transparent)',
-          background: 'color-mix(in srgb, var(--color-brand-primary) 8%, transparent)',
-          borderRadius: 999, padding: '5px 14px',
-        }}
-      >
-        <Mail size={12} aria-hidden="true" /> Free daily email
-      </div>
+      {badge}
 
       <h2
         id="levels-email-heading"
@@ -189,40 +371,7 @@ export default function LevelsEmailSignup(props: Props) {
         QQQ, NDX, ES and NQ&nbsp;- formatted to paste straight into the free TradingView script. No account, no card.
       </p>
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-        <span style={{ fontSize: 13, color: 'var(--color-text-secondary)' }}>Lead with</span>
-        {/* A row of buttons rather than a <select>: six options is few enough
-            to show at once, and a visible row makes the default obvious. The
-            chosen ticker heads the email's subject, table and paste block;
-            the other five still appear underneath. */}
-        <div role="radiogroup" aria-label="Preferred symbol" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {MARKET_LEVELS_SYMBOLS.map((s) => {
-            const selected = s === symbol;
-            return (
-              <button
-                key={s}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                onClick={() => setSymbol(s)}
-                disabled={status === 'submitting'}
-                style={{
-                  padding: '5px 12px',
-                  fontSize: 13,
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  borderRadius: 999,
-                  border: `1px solid ${selected ? 'var(--color-brand-primary)' : 'var(--border-default)'}`,
-                  background: selected ? 'var(--color-brand-primary)' : 'transparent',
-                  color: selected ? '#10202c' : 'var(--color-text-secondary)',
-                }}
-              >
-                {s}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      {symbolPicker}
 
       <form onSubmit={onSubmit} style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }} noValidate>
         {/* Visually hidden but present for screen readers. Inline rather

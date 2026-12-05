@@ -103,6 +103,7 @@ stops a cron re-firing the same email every run. Verified list of latch columns:
 | `renewal_reminder_sent_for` | Renewal reminder (quarterly / annual) | claimed just before the send, released if the send fails | **never cleared** — it stores the `current_period_end` it was sent for, so the next billing period re-arms it by itself |
 | `free_period_reminder_sent_for` | First-charge reminder after a free first month | reminder sent (with its audit row, in one transaction); not when Stripe could not confirm the charge, which leaves only the audit row and is once per period end | **never cleared** — it stores the subscription id it was sent for, so it goes out once per free period and a member back on a new free subscription is eligible again |
 | `pro_interest_email_sent_at` | Pro interest email (sent by hand) | claimed just before the send, released if the send fails | **never** (once per member, ever) |
+| `free_weekly_sent_at` | Weekly free levels email | claimed just before each send, put back if the send fails | **never cleared — a SPACING stamp, not a latch**: the next send waits 6 days (weekly) or 27 days (an account quiet for 90+ days); see `core/freeWeekly.ts` |
 
 Two **flags** (not timestamps) drive the dunning/welcome logic:
 
@@ -515,7 +516,7 @@ auth/transactional emails, TradeWorkz alerts and wall alerts.
 - For users who registered but never clicked verify. Freshly-minted 24h verify link;
   copy is about verification (which unlocks checkout + trial), not a discount.
 
-**Verified, never paid** — `sendVerifiedNeverPaidEmail(to, { unsubUrl })`
+**Verified, never paid** — `sendVerifiedNeverPaidEmail(to, { unsubUrl, noCardTrial?, aiAssistant? })`
 - **Subject:** `Quick note from Michael at ZeroGEX`
 - Founder note to verified signups who never opened checkout; pitches the 7-day trial,
   no discount. Links `/pricing?trial=1`.
@@ -526,6 +527,14 @@ auth/transactional emails, TradeWorkz alerts and wall alerts.
   `List-Unsubscribe-Post` headers (RFC 8058), and honors `marketing_unsubscribed_at`.
   Opted-out signups are skipped before `--limit` cuts the batch, so they never use up a
   slot.
+- **AI-assistant edition.** A sign-up whose first-touch source is an AI assistant
+  (`signup_utm_source` `chatgpt.com` and similar, `core/aiAssistantSource.ts`) gets
+  the same subject with different copy: "Looks like ChatGPT pointed you our way",
+  then three free ways in (the levels page with the how-to-read guide, a one-click
+  join to the daily levels email, the MCP connector guide) and the trial last. The
+  join step is left out for an inbox already on, or opted out of, the levels email.
+  The audit row's message ends `edition=ChatGPT`. Preview with
+  `make verified-never-paid PREVIEW_TO=you@example.com PREVIEW_ASSISTANT=ChatGPT`.
 
 **Reactivation (extended trial)** — `sendReactivationEmail(to, { trialDays, unsubUrl })`
 - **Subject:** `I extended your ZeroGEX free trial to {trialDays} days`
@@ -550,6 +559,18 @@ auth/transactional emails, TradeWorkz alerts and wall alerts.
   wait for the two-day window); a paying member sees Stripe's price before anything
   changes. The button opens the switch on `/pricing` through `/login`. Full price.
   Marketing unsubscribe footer and one-click `List-Unsubscribe` headers.
+
+**Weekly free levels email** — `renderDailyLevelsEmail(model, { unsubUrl, siteUrl, sale, weekly })` → `sendDailyLevelsEmail`
+- **Subject:** `Week ahead: SPX gamma map · flip {flip} · call wall {callWall}`
+- The daily levels digest's table, framed as the week ahead, sent Sunday evening to
+  free accounts that are not on the daily email. A "Send me the daily levels" button
+  up top (`/levels-email/join`, signed over the account id; the page asks for one
+  more click so mail scanners cannot subscribe anyone).
+- Closing line by account: the trial and money-back line for first-timers, the sale
+  line while a sale is on and is for them, and no trial offer for former members.
+- A marketing email: footer opt-out is the account's `marketing_unsubscribed_at`
+  (one-click headers too), with the postal address from `MARKETING_POSTAL_ADDRESS`.
+- Operator page: `docs/free-weekly-email.md`.
 
 ### 3.5 Retention / churn
 
@@ -877,6 +898,7 @@ same second, and `Persistent=true` so a missed run catches up after a reboot.
 | `checkout-recovery` | `00/6:45:00` | every 6h | Abandoned-checkout recovery | yes |
 | `trial-value-nudge` | `00/6:45:00` | every 6h | Mid-trial value nudge, or its comeback variant for a trialer who has not been back | yes |
 | `preopen-read` | `Mon..Fri 08:42 ET` | weekdays, before the open | Today's Read by email | **preview to the operator until `PREOPEN_READ_LIVE=1`, then yes** |
+| `free-weekly` | `Sun 17:12 ET` | weekly | Weekly free levels email | **preview to the operator until `FREE_WEEKLY_LIVE=1`, then yes** |
 | `card-expiry` | `04:20:00` | daily | Card expiring | yes |
 | `renewal-reminders` | `14:20:00` | daily | Renewal reminder (quarterly 7 days / annual 30 days out) | yes |
 | `money-back-sweep` | `*:25:00` | hourly | Money-back refund alert (stalled request) | operator only |
@@ -928,6 +950,7 @@ same second, and `Persistent=true` so a missed run catches up after a reboot.
 | Card expiring | card `exp_month`/`exp_year` from Stripe | within 45 days, once per calendar month |
 | Renewal reminder | `current_period_end` | 7 days before (quarterly) or 30 days before (annual), once per period |
 | Reactivation | `created_at` | 21+ days, max 50 per run |
+| Weekly free levels email | later of `last_seen_at` and `created_at` | 3+ days old; weekly while active in the last 90 days, every 4th week to 365 days, then never; at most `FREE_WEEKLY_LIMIT` (600) a run |
 | Win-back | `stripe_subscription_deleted` audit row | 30+ days after lapse |
 | Return intent | `login_success` after their churn row | 24h–14d after the visit, 90-day cooldown |
 

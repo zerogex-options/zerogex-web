@@ -61,7 +61,12 @@ export { normalizeEmail } from './emailAddress.ts';
 // Reuses ZEROGEX_END_USER_TOKEN_SECRET rather than introducing another secret
 // to deploy, rotate and forget — same choice core/unsubToken.ts made.
 
-export type LevelsTokenPurpose = 'confirm' | 'unsub';
+// 'join' is the odd one out: it is signed over a users.id, not a subscriber
+// id. It is the one-click "send me the daily levels" link mailed to a free
+// account (scripts/send-free-weekly.mts and the 2-hour welcome note), and it
+// subscribes that account's own verified address. Same namespacing, so a join
+// token can never pass as a confirm or an unsubscribe token, or the reverse.
+export type LevelsTokenPurpose = 'confirm' | 'unsub' | 'join';
 
 function secret(): string {
   const s = process.env.ZEROGEX_END_USER_TOKEN_SECRET;
@@ -106,6 +111,26 @@ export function buildLevelsUnsubUrl(appUrl: string, subscriberId: string): strin
   return joinUrl(appUrl, '/levels-email/unsubscribe', {
     s: subscriberId,
     t: levelsToken('unsub', subscriberId),
+  });
+}
+
+/** Where the account join link lands (app/levels-email/join/route.ts). */
+export const LEVELS_JOIN_PATH = '/levels-email/join';
+
+/**
+ * The one-click "send me the daily levels" link for a free account.
+ *
+ * Signed over the account's users.id, so the address stays out of the URL as
+ * it does for the other two links. Opening it changes nothing: the page asks
+ * for one more click, because mail scanners open every link in a message
+ * (app/preopen-read/stop/route.ts makes the same choice). `symbol` only picks
+ * which ticker leads the digest, so it rides along unsigned.
+ */
+export function buildLevelsJoinUrl(appUrl: string, userId: string, symbol?: string | null): string {
+  return joinUrl(appUrl, LEVELS_JOIN_PATH, {
+    u: userId,
+    t: levelsToken('join', userId),
+    ...(symbol ? { sym: symbol } : {}),
   });
 }
 
@@ -335,6 +360,29 @@ export function previousTradingDay(
   // gap while still terminating on a pathological holiday list.
   for (let i = 1; i <= 10; i += 1) {
     const day = new Date(start.getTime() - i * 86_400_000);
+    const iso = day.toISOString().slice(0, 10);
+    const weekday = day.getUTCDay();
+    if (weekday !== 0 && weekday !== 6 && !calendar.has(iso)) return iso;
+  }
+  return null;
+}
+
+/**
+ * The first NYSE session strictly after `isoDate`, or null when none is found
+ * within ten days. The weekly free email (scripts/send-free-weekly.mts) names
+ * this as the session its levels are for: on a Sunday that is Monday, or
+ * Tuesday when Monday is a holiday. Same noon-anchored UTC arithmetic as
+ * previousTradingDay.
+ */
+export function nextTradingDay(
+  isoDate: string,
+  holidays?: NyseHolidayCalendar,
+): string | null {
+  const start = new Date(`${isoDate}T12:00:00Z`);
+  if (Number.isNaN(start.getTime())) return null;
+  const calendar = holidays ?? defaultHolidayCalendar();
+  for (let i = 1; i <= 10; i += 1) {
+    const day = new Date(start.getTime() + i * 86_400_000);
     const iso = day.toISOString().slice(0, 10);
     const weekday = day.getUTCDay();
     if (weekday !== 0 && weekday !== 6 && !calendar.has(iso)) return iso;

@@ -351,14 +351,47 @@ export type DigestSale = {
   deadline: string;
 };
 
+/**
+ * The weekly edition for free accounts (scripts/send-free-weekly.mts): the same
+ * table and the same numbers, sent Sunday evening to accounts that are not on
+ * the daily email, framed as the week ahead, with a one-click link to get it
+ * every morning instead. Different footer: these people did not sign up for a
+ * levels email, they have a free account, so the unsubscribe is the account's
+ * marketing opt-out and the footer carries the postal address.
+ */
+export type DigestWeekly = {
+  /** Signed one-click link to the daily email (core/levelsEmail.ts buildLevelsJoinUrl), or null to leave it out. */
+  joinUrl: string | null;
+  /** The mailing address in the footer. A live send requires one; a preview may leave it out. */
+  postalAddress: string | null;
+  /**
+   * Which closing paragraph (core/freeWeekly.ts freeWeeklyClosing). 'sale'
+   * shows opts.sale, and falls back to 'trial' when no sale was passed.
+   */
+  closing: 'sale' | 'trial' | 'returning';
+};
+
+/** "Week ahead: SPX gamma map · flip 6812 · call wall 6900". */
+export function weeklySubject(model: DigestModel): string {
+  const row = model.rows.find((r) => r.isPrimary);
+  const parts = [`Week ahead: ${model.primary} gamma map`];
+  if (row && row.flip !== '—') parts.push(`flip ${row.flip}`);
+  if (row && row.callWall !== '—') parts.push(`call wall ${row.callWall}`);
+  return parts.join(' · ');
+}
+
 export function renderDailyLevelsEmail(
   model: DigestModel,
-  opts: { unsubUrl: string; siteUrl: string; sale?: DigestSale | null },
+  opts: { unsubUrl: string; siteUrl: string; sale?: DigestSale | null; weekly?: DigestWeekly | null },
 ): RenderedEmail {
   const site = opts.siteUrl.replace(/\/+$/, '');
-  const sale = opts.sale ?? null;
+  const weekly = opts.weekly ?? null;
+  // The weekly edition shows the sale only to the accounts it is for.
+  const sale = weekly && weekly.closing !== 'sale' ? null : (opts.sale ?? null);
+  const returning = weekly?.closing === 'returning';
+  const joinUrl = weekly?.joinUrl ?? null;
   const omittedNote = model.omitted.length
-    ? `Not included this morning (no matching snapshot): ${model.omitted.join(', ')}.`
+    ? `Not included ${weekly ? 'this week' : 'this morning'} (no matching snapshot): ${model.omitted.join(', ')}.`
     : '';
 
   const zeroNote = hasMissingPasteLevel(model.rows) ? PASTE_ZERO_NOTE : null;
@@ -369,9 +402,18 @@ export function renderDailyLevelsEmail(
   const flipCell = (r: DigestRow) => `${r.flip}${r.flipUnresolved ? '*' : ''}`;
 
   const text = [
-    `Dealer positioning for ${model.sessionLabel}'s session.`,
+    weekly
+      ? `Where dealers sit going into the week, ahead of ${model.sessionLabel}'s open.`
+      : `Dealer positioning for ${model.sessionLabel}'s session.`,
     provenance(model),
     '',
+    ...(joinUrl
+      ? [
+          'Want these every trading morning? One click and the same table lands in your inbox before each open, free with your account:',
+          joinUrl,
+          '',
+        ]
+      : []),
     ...model.rows.map(
       (r) =>
         `${r.symbol.padEnd(4)} ${r.asOf.padEnd(asOfWidth)}  spot ${r.spot}  flip ${flipCell(r)}  call wall ${r.callWall}  put wall ${r.putWall}  max pain ${r.maxPain}  net GEX ${r.netGex}`,
@@ -398,10 +440,18 @@ export function renderDailyLevelsEmail(
     '',
     sale
       ? `${sale.name}: every paid plan is ${sale.percentOff}% off for your first year, through ${sale.deadline}. Live intraday levels, dealer flow and signals are what the paid plans add. See the sale prices: ${site}/pricing`
-      : `Live intraday levels, dealer flow and signals are what the paid plans add. Start with a 7-day free trial on Basic (no charge until the trial ends), or pick any other plan with a 7-day money-back guarantee: ${site}/pricing`,
+      : returning
+        ? `Live intraday levels, dealer flow and signals are what the paid plans add, whenever you want them back: ${site}/pricing`
+        : `Live intraday levels, dealer flow and signals are what the paid plans add. Start with a 7-day free trial on Basic (no charge until the trial ends), or pick any other plan with a 7-day money-back guarantee: ${site}/pricing`,
     '',
     '---',
-    `Unsubscribe: ${opts.unsubUrl}`,
+    ...(weekly
+      ? [
+          "You're receiving this weekly email because you have a free ZeroGEX account.",
+          `Unsubscribe from emails like this: ${opts.unsubUrl}`,
+          weekly.postalAddress ? weekly.postalAddress : null,
+        ]
+      : [`Unsubscribe: ${opts.unsubUrl}`]),
   ]
     .filter((line) => line !== null)
     .join('\n');
@@ -429,8 +479,20 @@ export function renderDailyLevelsEmail(
 
   const html = `
     <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif; color:#1a1a1a; max-width:640px; margin:0 auto; padding:24px; line-height:1.5;">
-      <p style="margin:0 0 4px; font-size:17px; font-weight:700; color:#12283c;">Dealer positioning for ${escapeHtml(model.sessionLabel)}&rsquo;s session</p>
+      <p style="margin:0 0 4px; font-size:17px; font-weight:700; color:#12283c;">${
+        weekly
+          ? `Where dealers sit going into the week`
+          : `Dealer positioning for ${escapeHtml(model.sessionLabel)}&rsquo;s session`
+      }</p>
       <p style="margin:0 0 18px; font-size:12px; color:#6b7680;">${escapeHtml(provenance(model))}</p>
+      ${
+        joinUrl
+          ? `<div style="margin:0 0 20px; padding:14px 16px; background:#fff8e1; border:1px solid #f5d98a; border-radius:8px;">
+        <p style="margin:0 0 10px; font-size:14px; line-height:1.5; color:#12283c;"><strong>Want these every trading morning?</strong> The same table, in your inbox before each open. Free with your account.</p>
+        <a href="${escapeHtml(joinUrl)}" style="display:inline-block; padding:9px 16px; background:#f5b400; color:#000; font-weight:600; text-decoration:none; border-radius:6px; font-size:13px;">Send me the daily levels</a>
+      </div>`
+          : ''
+      }
 
       ${
         /*
@@ -510,18 +572,31 @@ export function renderDailyLevelsEmail(
         Live intraday levels, dealer flow and signals are what the paid plans add.
         <a href="${escapeHtml(`${site}/pricing`)}" style="color:#cc352f; font-weight:700;">See the sale prices &rarr;</a>
       </p>`
-          : `<p style="margin:20px 0 0; padding-top:18px; border-top:1px solid #e8e8e8; font-size:13px; color:#555;">
+          : returning
+            ? `<p style="margin:20px 0 0; padding-top:18px; border-top:1px solid #e8e8e8; font-size:13px; color:#555;">
+        Live intraday levels, dealer flow and signals are what the paid plans add, whenever you want them back.
+        <a href="${escapeHtml(`${site}/pricing`)}" style="color:#12283c; font-weight:600;">See the plans &rarr;</a>
+      </p>`
+            : `<p style="margin:20px 0 0; padding-top:18px; border-top:1px solid #e8e8e8; font-size:13px; color:#555;">
         Live intraday levels, dealer flow and signals are what the paid plans add.
         Start with a <a href="${escapeHtml(`${site}/pricing`)}" style="color:#12283c; font-weight:600;">7-day free trial on Basic</a> (no charge until the trial ends), or pick any other plan with a 7-day money-back guarantee.
       </p>`
       }
 
-      <p style="margin:18px 0 0; font-size:11px; color:#8a939b;">
+      ${
+        weekly
+          ? `<p style="margin:18px 0 0; font-size:11px; color:#8a939b;">
+        You&rsquo;re receiving this weekly email because you have a free ZeroGEX account.
+        <a href="${escapeHtml(opts.unsubUrl)}" style="color:#8a939b; text-decoration:underline;">Unsubscribe from emails like this</a>.
+        ${weekly.postalAddress ? `<br>${escapeHtml(weekly.postalAddress)}` : ''}
+      </p>`
+          : `<p style="margin:18px 0 0; font-size:11px; color:#8a939b;">
         You are receiving this because you confirmed a subscription to the free ZeroGEX daily levels email.
         <a href="${escapeHtml(opts.unsubUrl)}" style="color:#8a939b; text-decoration:underline;">Unsubscribe</a>.
-      </p>
+      </p>`
+      }
     </div>
   `.trim();
 
-  return { subject: model.subject, text, html };
+  return { subject: weekly ? weeklySubject(model) : model.subject, text, html };
 }

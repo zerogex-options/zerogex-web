@@ -58,6 +58,9 @@ import { sendVerifiedNeverPaidEmail } from '../core/mailer.ts';
 import { isFoundingLockinOpen } from '../core/foundingLockin.ts';
 import { buildUnsubUrl } from '../core/unsubToken.ts';
 import { isNoCardTrialEnabled } from '../core/noCardTrial.ts';
+import { aiAssistantName } from '../core/aiAssistantSource.ts';
+import { buildLevelsJoinUrl } from '../core/levelsEmail.ts';
+import { mailboxKey } from '../core/mailboxKey.ts';
 
 // 2h lag matches the user-facing intent: give someone a chance to click
 // through the verification link, browse a bit, and either bounce or start
@@ -87,6 +90,9 @@ type Args = {
   lagHours: number;
   lookbackHours: number;
   previewTo: string | null;
+  // --preview-assistant ChatGPT: preview the edition for sign-ups who arrived
+  // from an AI assistant (core/mailer.ts VerifiedNeverPaidAssistant).
+  previewAssistant: string | null;
   limit: number | null;
   throttleMs: number;
 };
@@ -123,6 +129,7 @@ function parseArgs(argv: string[]): Args {
     limit: DEFAULT_LIMIT,
     throttleMs: DEFAULT_THROTTLE_MS,
     previewTo: null,
+    previewAssistant: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -157,6 +164,7 @@ function parseArgs(argv: string[]): Args {
       }
       args.throttleMs = value;
     } else if (arg === '--preview-to') args.previewTo = argv[++i] ?? null;
+    else if (arg === '--preview-assistant') args.previewAssistant = argv[++i] ?? null;
     else if (arg === '--help' || arg === '-h') args.help = true;
   }
   return args;
@@ -205,6 +213,9 @@ Options:
                              as one burst.
       --preview-to <email>   Render the email and send ONE copy to <email>.
                              No DB writes.
+      --preview-assistant N  With --preview-to: preview the edition sent to
+                             sign-ups who arrived from an AI assistant, naming N
+                             (e.g. ChatGPT).
   -h, --help                 Show this help.
 
 Reads RESEND_API_KEY, RESEND_FROM_EMAIL, NEXT_PUBLIC_APP_URL and
@@ -344,6 +355,9 @@ if (cliArgs.previewTo) {
   await sendVerifiedNeverPaidEmail(cliArgs.previewTo, {
     unsubUrl: buildUnsubUrl(appUrl, 'preview-user'),
     noCardTrial: NO_CARD_TRIAL,
+    aiAssistant: cliArgs.previewAssistant
+      ? { name: cliArgs.previewAssistant, joinUrl: buildLevelsJoinUrl(appUrl, 'preview-user') }
+      : null,
   });
   console.log(
     'Preview sent. Its unsubscribe link is signed for a "preview-user" account that does not exist, so clicking it shows the confirmation page and changes nothing.',
@@ -372,6 +386,7 @@ type UserRow = {
   created_at: string;
   marketing_unsubscribed_at: string | null;
   last_checkout_started_at: string | null;
+  signup_utm_source: string | null;
 };
 
 // Classification matches list-public-cohort.mjs's classify(): a user is in
@@ -400,7 +415,7 @@ const foundingCarveOut = foundingOpen
 const candidates = querySqlite<UserRow>(
   dbPath,
   `SELECT users.id, users.email, users.created_at, users.marketing_unsubscribed_at,
-          checkout.last_checkout_started_at
+          users.signup_utm_source, checkout.last_checkout_started_at
    FROM users
    LEFT JOIN (
      SELECT user_id, MAX(created_at) AS last_checkout_started_at
@@ -468,9 +483,33 @@ if (cliArgs.throttleMs > 0) {
   console.log(`Throttle:         ${cliArgs.throttleMs}ms between sends`);
 }
 
+// Sign-ups who arrived from an AI assistant get their own edition: free ways
+// in first, the trial last (core/aiAssistantSource.ts says why). Its daily
+// levels step is left out for an inbox already on that email or opted out of
+// it, so the levels list is read once here, keyed by inbox.
+const levelsHold = new Set<string>();
+if (batch.some((u) => aiAssistantName(u.signup_utm_source))) {
+  for (const row of querySqlite<{ email: string; confirmed_at: string | null; unsubscribed_at: string | null }>(
+    dbPath,
+    'SELECT email, confirmed_at, unsubscribed_at FROM levels_subscribers;',
+  )) {
+    if (row.confirmed_at || row.unsubscribed_at) levelsHold.add(mailboxKey(row.email));
+  }
+}
+const assistantFor = (u: UserRow) => {
+  const name = aiAssistantName(u.signup_utm_source);
+  if (!name) return null;
+  return { name, joinUrl: levelsHold.has(mailboxKey(u.email)) ? null : buildLevelsJoinUrl(appUrl, u.id) };
+};
+const assistantCount = batch.filter((u) => aiAssistantName(u.signup_utm_source)).length;
+if (assistantCount > 0) {
+  console.log(`AI-assistant edition: ${assistantCount} of ${batch.length}`);
+}
+
 const sample = batch.slice(0, 10);
 for (const u of sample) {
-  console.log(`  - ${u.email}: signed up ${u.created_at}`);
+  const name = aiAssistantName(u.signup_utm_source);
+  console.log(`  - ${u.email}: signed up ${u.created_at}${name ? ` (${name} edition)` : ''}`);
 }
 if (batch.length > sample.length) {
   console.log(`  ... and ${batch.length - sample.length} more`);
@@ -505,7 +544,11 @@ for (const user of batch) {
   }
   sentInRun += 1;
   try {
-    await sendVerifiedNeverPaidEmail(user.email, { unsubUrl: buildUnsubUrl(appUrl, user.id), noCardTrial: NO_CARD_TRIAL });
+    await sendVerifiedNeverPaidEmail(user.email, {
+      unsubUrl: buildUnsubUrl(appUrl, user.id),
+      noCardTrial: NO_CARD_TRIAL,
+      aiAssistant: assistantFor(user),
+    });
   } catch (err) {
     // Not delivered: nothing to record, and the next tick tries them again.
     failCount++;
@@ -536,7 +579,7 @@ for (const user of batch) {
          NULL,
          '${escapeSqlLiteral(user.email)}',
          'cron-script',
-         '${escapeSqlLiteral(`Verified-never-paid trial nudge sent; signup=${user.created_at}`)}',
+         '${escapeSqlLiteral(`Verified-never-paid trial nudge sent; signup=${user.created_at}${aiAssistantName(user.signup_utm_source) ? `; edition=${aiAssistantName(user.signup_utm_source)}` : ''}`)}',
          '${escapeSqlLiteral(nowIso)}'
        );
        COMMIT;`,

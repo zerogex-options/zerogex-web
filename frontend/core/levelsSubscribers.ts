@@ -251,6 +251,152 @@ export function confirmLevelsSubscriber(
   };
 }
 
+/**
+ * The levels row for an inbox, matched the way sign-in matches accounts
+ * (core/mailboxKey.ts): first.last@gmail.com and firstlast@gmail.com are one
+ * inbox, so a free account must not end up with a second row, and a second
+ * copy of every digest, because the levels form was filled in with the other
+ * spelling. Exact match first; the scan only runs when that misses, and the
+ * table is small.
+ */
+export function findLevelsSubscriberForMailbox(email: string): LevelsSubscriber | null {
+  const normalized = normalizeEmail(email);
+  if (!normalized) return null;
+  const exact = getLevelsSubscriberByEmail(normalized);
+  if (exact) return exact;
+  const key = mailboxKey(normalized);
+  const rows = getDb()
+    .prepare(`SELECT ${COLUMNS} FROM levels_subscribers ORDER BY created_at ASC`)
+    .all() as LevelsSubscriber[];
+  return rows.find((row) => mailboxKey(row.email) === key) ?? null;
+}
+
+/** Where the free account's own inbox stands on the daily levels email. */
+export type AccountLevelsStatus = 'active' | 'pending' | 'unsubscribed' | 'none';
+
+export function levelsStatusOf(row: LevelsSubscriber | null): AccountLevelsStatus {
+  if (!row) return 'none';
+  if (row.unsubscribed_at) return 'unsubscribed';
+  return row.confirmed_at ? 'active' : 'pending';
+}
+
+export type AccountJoinOutcome =
+  /** New row, confirmed on the spot. */
+  | 'joined'
+  /** A row from the levels form was waiting on its confirmation click. */
+  | 'confirmed-pending'
+  /** The inbox had opted out before and has now asked again. */
+  | 'resubscribed'
+  /** Already getting it. Nothing written. */
+  | 'already-active'
+  /** No such account, deleted, or its address was never verified. */
+  | 'ineligible';
+
+export type AccountJoinInput = {
+  userId: string;
+  /** Chosen ticker; anything unrecognized falls back to SPX. */
+  symbol?: string | null;
+  /** Where the click came from, e.g. 'account:weekly-email'. */
+  source?: string | null;
+  ip?: string | null;
+  now?: Date;
+};
+
+/**
+ * Put a free account's own inbox on the daily levels email, confirmed at once.
+ *
+ * WHY NO CONFIRMATION EMAIL. Double opt-in exists to prove that whoever typed
+ * an address can read it. Here that is already proven twice over: the account's
+ * address is verified (email_verified_at), and the request comes either from a
+ * link signed over the account id and mailed to that inbox, or from the account
+ * holder's own signed-in session. A confirmation email would prove nothing new
+ * and lose people on the extra step.
+ *
+ * WHY THIS MAY RE-SUBSCRIBE AN INBOX THAT OPTED OUT. recordLevelsSubscription
+ * refuses to, because anyone can type anyone's address into the public form.
+ * Neither path here can be driven by a third party, so a click is fresh consent
+ * from the inbox's owner. The earlier opt-out is kept in audit_events
+ * ('levels_email_resubscribed') before the row is cleared. The senders still
+ * leave the join link out for an inbox that opted out, so this happens only when
+ * the owner deliberately asks again.
+ *
+ * Runs in one transaction so two clicks at once cannot write two rows.
+ */
+export function subscribeAccountToLevels(input: AccountJoinInput): {
+  outcome: AccountJoinOutcome;
+  subscriber: LevelsSubscriber | null;
+} {
+  const db = getDb();
+  const now = input.now ?? new Date();
+  const nowIso = now.toISOString();
+  const ip = input.ip ?? null;
+  const source = cleanSource(input.source) ?? 'account';
+
+  const user = db
+    .prepare('SELECT id, email, email_verified_at, deleted_at FROM users WHERE id = ?')
+    .get(input.userId) as
+    | { id: string; email: string; email_verified_at: string | null; deleted_at: string | null }
+    | undefined;
+  const email = user ? normalizeEmail(user.email) : null;
+  if (!user || user.deleted_at || !user.email_verified_at || !email) {
+    return { outcome: 'ineligible', subscriber: null };
+  }
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const existing = findLevelsSubscriberForMailbox(email);
+    let outcome: AccountJoinOutcome;
+    let id: string;
+
+    if (!existing) {
+      id = mintId();
+      db.prepare(
+        `INSERT INTO levels_subscribers
+           (id, email, symbol, source, signup_ip, confirm_ip, confirmed_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(id, email, normalizeLevelsSymbol(input.symbol), source, ip, ip, nowIso, nowIso, nowIso);
+      outcome = 'joined';
+    } else if (existing.unsubscribed_at) {
+      id = existing.id;
+      db.prepare(
+        `INSERT INTO audit_events (id, type, user_id, actor_user_id, email, ip, message, created_at)
+         VALUES (?, 'levels_email_resubscribed', ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        `audit_${randomBytes(12).toString('hex')}`,
+        user.id,
+        user.id,
+        existing.email,
+        ip,
+        JSON.stringify({ subscriberId: existing.id, unsubscribedAt: existing.unsubscribed_at, source }),
+        nowIso,
+      );
+      db.prepare(
+        `UPDATE levels_subscribers
+            SET unsubscribed_at = NULL, confirmed_at = ?, confirm_ip = ?, updated_at = ?
+          WHERE id = ?`,
+      ).run(nowIso, ip, nowIso, id);
+      outcome = 'resubscribed';
+    } else if (!existing.confirmed_at) {
+      id = existing.id;
+      db.prepare(
+        `UPDATE levels_subscribers
+            SET confirmed_at = ?, confirm_ip = COALESCE(confirm_ip, ?), updated_at = ?
+          WHERE id = ?`,
+      ).run(nowIso, ip, nowIso, id);
+      outcome = 'confirmed-pending';
+    } else {
+      id = existing.id;
+      outcome = 'already-active';
+    }
+
+    db.exec('COMMIT');
+    return { outcome, subscriber: getLevelsSubscriberById(id) };
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
 export type UnsubscribeOutcome = 'unsubscribed' | 'already-unsubscribed' | 'invalid';
 
 /**
