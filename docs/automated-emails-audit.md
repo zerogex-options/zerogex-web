@@ -749,29 +749,51 @@ auth/transactional emails, TradeWorkz alerts and wall alerts.
   unsubscribe footer and header as the product update. See
   `docs/newsletters/SEND-RUNBOOK.md`, "Free-member offer".
 
-**Black Friday sale** — `send-product-update.mts --campaign 2026-11-black-friday` (copy in `docs/newsletters/2026-11-black-friday-registrants.{html,txt}`)
-- **Subject:** filled from the sale, e.g. `Black Friday: 50% off your first year of ZeroGEX, through December 1`
+**Holiday sale** — `send-product-update.mts --campaign 2026-12-holiday-sale` (copy in `docs/newsletters/2026-12-holiday-sale-registrants.{html,txt}`)
+- **Subject:** filled from the sale, e.g. `Holiday sale: 40% off your first year of ZeroGEX, through December 31`
 - Sent by hand, never on a timer. Every verified free account that has never
-  held a subscription (a lapsed trial counts), including referral, partner and
-  campaign signups, whose discount the sale replaces at checkout, and, unlike
-  the other free-member campaigns, accounts that never signed in after
-  verifying.
+  held a subscription (a lapsed trial counts), including referral and partner
+  signups, whose discount the sale replaces at checkout, and, unlike the other
+  free-member campaigns, accounts that never signed in after verifying.
+  Campaign signups (the business card) are left out: checkout keeps their
+  campaign rate instead of the sale.
+- States that the sale price is final (no 7-day money-back guarantee, Terms of
+  2026-12-03); the Black Friday email offered the guarantee.
 - The free daily levels email swaps its paid-plan paragraph for a sale line
-  while the sale is on, for subscribers the sale is for. See
+  while a sale is on, for subscribers the sale is for. See
   `docs/daily-levels-email.md`, "During a sale".
 
-**Black Friday last call** — `send-product-update.mts --campaign 2026-11-black-friday-last-call` (copy in `docs/newsletters/2026-11-black-friday-last-call-registrants.{html,txt}`)
+**Holiday sale last call** — `send-product-update.mts --campaign 2026-12-holiday-sale-last-call` (copy in `docs/newsletters/2026-12-holiday-sale-last-call-registrants.{html,txt}`)
+- **Subject:** filled from the sale, e.g. `Last day: 40% off your first year of ZeroGEX ends tonight`
+- Sent by hand on the sale's last morning, December 31, only to recipients of
+  the holiday sale email who still have no plan (`onlyRecipientsOf`). Same rate
+  and prices, filled from the sale. A real send is refused on any other day
+  (the copy says "tonight") and with less than six hours of the sale left. See
+  `docs/newsletters/SEND-RUNBOOK.md`, "Last call, Thursday, December 31".
+
+**Black Friday sale** (sent November 2026) — `send-product-update.mts --campaign 2026-11-black-friday` (copy in `docs/newsletters/2026-11-black-friday-registrants.{html,txt}`)
+- **Subject:** filled from the sale, e.g. `Black Friday: 50% off your first year of ZeroGEX, through December 1`
+- Sent by hand, never on a timer. Every verified free account that had never
+  held a subscription (a lapsed trial counts), including referral, partner and
+  campaign signups, whose discount the sale replaced at checkout, and, unlike
+  the other free-member campaigns, accounts that never signed in after
+  verifying. (A re-run today would leave campaign signups out, as every sale's
+  cohort now does.)
+
+**Black Friday last call** (sent December 1, 2026) — `send-product-update.mts --campaign 2026-11-black-friday-last-call` (copy in `docs/newsletters/2026-11-black-friday-last-call-registrants.{html,txt}`)
 - **Subject:** filled from the sale, e.g. `Last day: 50% off your first year of ZeroGEX ends tonight`
 - Sent by hand on the sale's last morning, only to recipients of the Black
-  Friday email who still have no plan (`onlyRecipientsOf`). Same rate and
+  Friday email who still had no plan (`onlyRecipientsOf`). Same rate and
   prices, filled from the sale. A real send is refused on any other day (the
   copy says "tonight") and with less than six hours of the sale left. See
   `docs/newsletters/SEND-RUNBOOK.md`, "Last call, Tuesday, December 1".
-- No code: the sale prices are on `/pricing`. The sender fills the rate,
-  deadline and prices from `core/blackFridaySale.ts` and the configured window
-  (`core/blackFridayEmail.ts`), and refuses a real send unless the sale is on
-  with two days left. No latch. Same unsubscribe footer and header as the
-  product update. See `docs/newsletters/SEND-RUNBOOK.md`, "Black Friday sale".
+
+For every sale email: no code, the sale prices are on `/pricing`. The sender
+fills the rate, deadline and prices from `core/sale.ts` and the sale's
+configured window (`core/saleEmail.ts`), and refuses a real send unless that
+sale is on with two days left (six hours for a last call). No latch. Same
+unsubscribe footer and header as the product update. See
+`docs/newsletters/SEND-RUNBOOK.md`, "Holiday sale" and "Black Friday sale".
 
 **TradeWorkz bot alert** — `sendTradeworkzNotification(to, { botId, botDisplayName, eventType, payload, dashboardUrl? })`
 - **Subject:** dynamically built, e.g. `{Bot} closed LONG SPY +$1.20K (+8.3%)` /

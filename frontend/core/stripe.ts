@@ -10,7 +10,7 @@ import {
   type BillingCadence,
   type Sku,
 } from './billingPlans.ts';
-import { openSaleWindow, parseSaleWindow, type SaleWindow } from './blackFridaySale.ts';
+import { configuredSaleCouponIds, findOpenSale, type OpenSale } from './sale.ts';
 
 // The catalogue types and guards live in core/billingPlans.ts (pure, so the
 // pricing page and the unit tests can import them without pulling in the Stripe
@@ -212,37 +212,24 @@ export function getActivePromoDeadlineLabel(): string | null {
 }
 
 // ---------------------------------------------------------------------------
-// Black Friday sale (the offer and its rules: core/blackFridaySale.ts)
+// Sales (the offers and their rules: core/sale.ts)
 // ---------------------------------------------------------------------------
 
-// The sale's coupon: percent off, repeating for 12 months, made by
-// scripts/setup-black-friday.mts. Deliberately NOT one of the managed coupons
-// (getManagedCadenceCouponIds): a plan switch keeps it as it is, so a sale
-// member keeps half off for the rest of their first year on any plan.
-export function getBlackFridayCouponId(): string | null {
-  return envValue('STRIPE_COUPON_BLACK_FRIDAY');
+// The sale that is on right now (its coupon is set and now is inside its
+// window), or null. The pricing page shows a sale and checkout applies it only
+// while this returns it, so the two can never disagree about whether it is on.
+// Read per call, like the trial plans. Each sale's coupon (percent off,
+// repeating for 12 months, made by scripts/setup-sale.mts) is deliberately NOT
+// one of the managed coupons (getManagedCadenceCouponIds): a plan switch keeps
+// it as it is, so a sale member keeps the sale rate for the rest of their first
+// year on any plan.
+export function getOpenSale(nowMs: number = Date.now()): OpenSale | null {
+  return findOpenSale(envValue, nowMs);
 }
 
-// BLACK_FRIDAY_START_AT (optional) to BLACK_FRIDAY_END_AT, or null when unset
-// or unparseable (which closes the sale). Read per call, like the trial plans.
-export function getBlackFridayWindow(): SaleWindow | null {
-  return parseSaleWindow(process.env.BLACK_FRIDAY_START_AT, process.env.BLACK_FRIDAY_END_AT);
-}
-
-// Whether the sale is on right now: inside the window AND the coupon is set.
-// The pricing page shows the sale and checkout applies it only while this is
-// true, so the two can never disagree about whether it is on.
-export function isBlackFridayOpen(nowMs: number = Date.now()): boolean {
-  return (
-    openSaleWindow(
-      {
-        couponId: getBlackFridayCouponId(),
-        startAt: process.env.BLACK_FRIDAY_START_AT,
-        endAt: process.env.BLACK_FRIDAY_END_AT,
-      },
-      nowMs,
-    ) !== null
-  );
+// Every sale coupon in env, past sales included (core/switchDiscounts.ts).
+export function getSaleCouponIds(): string[] {
+  return configuredSaleCouponIds(envValue);
 }
 
 // Always-on win-back coupon, applied at checkout when a churned member returns

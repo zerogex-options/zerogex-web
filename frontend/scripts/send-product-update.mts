@@ -29,7 +29,7 @@
 //                  email, logged in (proxied by authenticated page-view activity
 //                  — no last_login column exists), and never subscribed. A
 //                  campaign flagged includeNeverSignedIn drops the logged-in
-//                  test (the Black Friday sale: everyone who could buy it).
+//                  test (a sale: everyone who could buy it).
 //                  Whether this also skips anyone the automated ~2h onboarding
 //                  nudge already reached is per-campaign
 //                  (CampaignSpec.excludeOnboardingNudged): July did, August does
@@ -79,20 +79,23 @@
 // hides the code box. For the same reason the cohort leaves out members who
 // signed up through a referral, partner or campaign link.
 //
-// BLACK FRIDAY SALE (registrants, campaigns flagged blackFridaySale): the email
-// announces the site-wide sale (core/blackFridaySale.ts), which needs no code:
-// the pricing page shows the sale prices and checkout applies them. The rate,
-// the deadline and the four prices are filled from that module and the
-// configured window (core/blackFridayEmail.ts), never typed into the copy. A
-// real send is refused unless the sale is on now with at least two days to
-// run, so nobody clicks through to regular prices; a preview may go out before
-// it opens. The cohort is exactly who checkout sells the sale to: free members
-// who have never held a subscription. Referral, partner and campaign signups
-// stay in, because the sale replaces their discount at checkout. The last call
-// (2026-11-black-friday-last-call) reaches only members the announcement
-// reached who still have no plan, needs six hours of sale left instead of two
-// days, and is refused on any day but the sale's last, because it says the
-// sale ends tonight.
+// SALES (registrants, campaigns that name a `sale`): the email announces a
+// site-wide sale (core/sale.ts: Black Friday 2026, the 2026 holiday sale),
+// which needs no code: the pricing page shows the sale prices and checkout
+// applies them. The rate, the deadline and the four prices are filled from that
+// module and the sale's configured window (core/saleEmail.ts), never typed into
+// the copy. A real send is refused unless that sale is on now with at least two
+// days to run, so nobody clicks through to regular prices; a preview may go out
+// before it opens. The cohort is exactly who checkout sells the sale to: free
+// members who have never held a subscription and did not sign up through a
+// campaign code. Referral and partner signups stay in, because the sale
+// replaces their discount at checkout; campaign signups (the business card)
+// keep their campaign rate, which the sale never replaces, so the email leaves
+// them out. Each sale's last call (2026-11-black-friday-last-call,
+// 2026-12-holiday-sale-last-call) reaches only members its announcement reached
+// who still have no plan, needs six hours of sale left instead of two days, and
+// is refused on any day but the sale's last, because it says the sale ends
+// tonight.
 //
 // Idempotency: a `<campaign key>_sent` row is written to audit_events on each
 // successful send; already-stamped users are skipped on re-run.
@@ -125,13 +128,14 @@ import {
   type OfferPlanProduct,
   type OfferPromotionCode,
 } from '../core/promoCodeOffer.ts';
-import { parseSaleWindow } from '../core/blackFridaySale.ts';
+import { getSale, parseSaleWindow, type SaleId } from '../core/sale.ts';
+import { saleNames } from '../core/saleNames.ts';
 import {
   REQUIRED_SALE_PLACEHOLDERS,
   buildSaleEmailPlaceholders,
   saleEmailProblems,
   saleLastDayProblem,
-} from '../core/blackFridayEmail.ts';
+} from '../core/saleEmail.ts';
 
 type Audience = 'subscribers' | 'registrants' | 'cancelled';
 
@@ -182,16 +186,17 @@ type CampaignSpec = {
   // No latch: the code is the entitlement, and Stripe's first-time-customer
   // restriction on it is what bounds who can redeem it.
   promoCodeOffer?: boolean;
-  // Whether this campaign's `registrants` email announces the Black Friday sale.
-  // The template carries {{SALE_PERCENT}} and the other sale placeholders, which
-  // the sender fills from core/blackFridayEmail.ts; the same two-way
-  // cross-check as promoCodeOffer applies. Also narrows the cohort to members
-  // who have never held a subscription, the only ones checkout sells it to.
-  // No latch: the sale is on the pricing page for anyone eligible.
-  blackFridaySale?: boolean;
+  // The sale this campaign's `registrants` email announces (core/sale.ts), if
+  // any. The template carries {{SALE_PERCENT}} and the other sale placeholders,
+  // which the sender fills from core/saleEmail.ts for that sale; the same
+  // two-way cross-check as promoCodeOffer applies. Also narrows the cohort to
+  // members who have never held a subscription and did not sign up through a
+  // campaign code, the only ones checkout sells it to. No latch: the sale is on
+  // the pricing page for anyone eligible.
+  sale?: SaleId;
   // Reach registrants who verified their email but have never signed in since
   // (no page views). Off by default: an update about the product is for people
-  // who have used it. The sale is for everyone with an account who could buy it.
+  // who have used it. A sale is for everyone with an account who could buy it.
   includeNeverSignedIn?: boolean;
   // Leave out registrants who signed up fewer than this many days ago. They are
   // still inside the onboarding emails at full price, and an offer aimed at the
@@ -201,12 +206,11 @@ type CampaignSpec = {
   // `${key}_sent`). A reminder goes to the people who got the offer, and the
   // cohort's own filters drop anyone who has subscribed since.
   onlyRecipientsOf?: string;
-  // How long the offer (the promotion code, or the Black Friday sale) must still
-  // have to run when this email goes out. Default two days; a last call passes
-  // less.
+  // How long the offer (the promotion code, or the sale) must still have to run
+  // when this email goes out. Default two days; a last call passes less.
   minOfferLeadHours?: number;
-  // A blackFridaySale email that says the sale ends tonight: a real send is
-  // refused on any day but the sale's last, in New York time.
+  // A sale email that says the sale ends tonight: a real send is refused on any
+  // day but the sale's last, in New York time.
   saleLastDayOnly?: boolean;
   // Set when the copy no longer matches the live offer. The campaign stays
   // registered so its cohort can still be counted with --dry-run, but a live
@@ -371,17 +375,18 @@ const CAMPAIGNS: Record<string, CampaignSpec> = {
       },
     },
   },
-  // The Black Friday sale (core/blackFridaySale.ts), announced to free members
-  // who have never subscribed. No code: the sale prices are on /pricing. The
-  // rate, deadline and prices are filled from the sale module and the window,
-  // and a real send waits until the sale is on. The runbook's "Black Friday
-  // sale" section has the commands.
+  // The Black Friday sale (core/sale.ts), announced to free members who have
+  // never subscribed. No code: the sale prices are on /pricing. The rate,
+  // deadline and prices are filled from the sale module and the window, and a
+  // real send waits until the sale is on. Sent 2026-11; kept so its last call
+  // and the audit history still resolve. The runbook's "Sales" section has the
+  // commands.
   '2026-11-black-friday': {
     key: 'offer_2026_11_black_friday',
     excludeOnboardingNudged: false,
     // A bare /pricing CTA; the sale is the offer, not the extended trial.
     grantsExtendedTrial: false,
-    blackFridaySale: true,
+    sale: 'black_friday_2026',
     // Every verified free account that could buy it, whether or not it has
     // signed in since verifying: the sale is the reason to come back.
     includeNeverSignedIn: true,
@@ -403,7 +408,7 @@ const CAMPAIGNS: Record<string, CampaignSpec> = {
     key: 'offer_2026_11_black_friday_last_call',
     excludeOnboardingNudged: false,
     grantsExtendedTrial: false,
-    blackFridaySale: true,
+    sale: 'black_friday_2026',
     includeNeverSignedIn: true,
     onlyRecipientsOf: 'offer_2026_11_black_friday',
     // Six hours, as for the November code's last call, so a late send can't
@@ -415,6 +420,43 @@ const CAMPAIGNS: Record<string, CampaignSpec> = {
       registrants: {
         html: '2026-11-black-friday-last-call-registrants.html',
         text: '2026-11-black-friday-last-call-registrants.txt',
+        subject: 'Last day: {{SALE_PERCENT}} off your first year of ZeroGEX ends tonight',
+      },
+    },
+  },
+  // The 2026 holiday sale (core/sale.ts): the Black Friday pair again at 40% off,
+  // through Thursday, December 31. Same cohort, same checks; the copy says the
+  // sale price is final (no money-back guarantee), as the Terms of 2026-12-03
+  // and checkout have it.
+  '2026-12-holiday-sale': {
+    key: 'offer_2026_12_holiday_sale',
+    excludeOnboardingNudged: false,
+    grantsExtendedTrial: false,
+    sale: 'holiday_2026',
+    includeNeverSignedIn: true,
+    content: {
+      registrants: {
+        html: '2026-12-holiday-sale-registrants.html',
+        text: '2026-12-holiday-sale-registrants.txt',
+        subject: 'Holiday sale: {{SALE_PERCENT}} off your first year of ZeroGEX, through {{SALE_DEADLINE_SHORT}}',
+      },
+    },
+  },
+  // Its last call, the morning of December 31, to the members the announcement
+  // reached who still have no plan.
+  '2026-12-holiday-sale-last-call': {
+    key: 'offer_2026_12_holiday_sale_last_call',
+    excludeOnboardingNudged: false,
+    grantsExtendedTrial: false,
+    sale: 'holiday_2026',
+    includeNeverSignedIn: true,
+    onlyRecipientsOf: 'offer_2026_12_holiday_sale',
+    minOfferLeadHours: 6,
+    saleLastDayOnly: true,
+    content: {
+      registrants: {
+        html: '2026-12-holiday-sale-last-call-registrants.html',
+        text: '2026-12-holiday-sale-last-call-registrants.txt',
         subject: 'Last day: {{SALE_PERCENT}} off your first year of ZeroGEX ends tonight',
       },
     },
@@ -775,6 +817,19 @@ function envValue(key: string): string {
   return process.env[key] || envLocal[key] || '';
 }
 
+// The campaign codes configured in env, process.env or .env.local: every
+// STRIPE_CAMPAIGN_<CODE>_<CADENCE> with a coupon set, the same rule as
+// core/campaigns.ts normalizeCampaignCode (which reads process.env only, and
+// this script reads .env.local itself).
+function campaignCodesFromEnv(): string[] {
+  const codes = new Set<string>();
+  for (const key of new Set([...Object.keys(envLocal), ...Object.keys(process.env)])) {
+    const match = /^STRIPE_CAMPAIGN_([A-Z0-9]+)_(MONTHLY|QUARTERLY|ANNUAL)$/.exec(key);
+    if (match && envValue(key).trim() !== '') codes.add(match[1]);
+  }
+  return [...codes].sort();
+}
+
 // What the email will say about the offer, and the Stripe facts behind it.
 type ResolvedOffer = {
   promo: OfferPromotionCode;
@@ -942,18 +997,27 @@ if (campaignSpec.promoCodeOffer) {
   process.exit(1);
 }
 
-// ---- Black Friday sale -----------------------------------------------------
+// ---- Sales -------------------------------------------------------------------
 //
 // Checked before the cohort for the same reason as the code: a sale that is off,
 // over or not yet open stops a real send before anything else happens. A dry
 // run reports the problems and still counts the cohort; a preview may go out
 // before the sale opens, so the email can be checked ahead of time.
+const announcedSale = campaignSpec.sale ? getSale(campaignSpec.sale) : null;
+if (campaignSpec.sale && !announcedSale) {
+  console.error(`\nError: campaign ${cli.campaign} names sale ${campaignSpec.sale}, which core/sale.ts doesn't define.`);
+  process.exit(1);
+}
+// "Holiday sale": what this script calls the sale in its own output.
+const saleName = announcedSale ? saleNames(announcedSale.id, 'en').short : '';
 let saleOffer: Record<string, string> | null = null;
 let saleStatus = '';
-if (campaignSpec.blackFridaySale) {
-  const saleWindow = parseSaleWindow(envValue('BLACK_FRIDAY_START_AT'), envValue('BLACK_FRIDAY_END_AT'));
+if (announcedSale) {
+  const keys = announcedSale.env;
+  const saleWindow = parseSaleWindow(envValue(keys.startAt), envValue(keys.endAt));
   const problems = saleEmailProblems({
-    couponConfigured: envValue('STRIPE_COUPON_BLACK_FRIDAY') !== '',
+    sale: announcedSale,
+    couponConfigured: envValue(keys.couponId).trim() !== '',
     window: saleWindow,
     nowMs: Date.now(),
     requireOpen: cli.send,
@@ -963,15 +1027,20 @@ if (campaignSpec.blackFridaySale) {
   if (problems.length > 0) {
     const stop = cli.send || cli.previewTo;
     const write = stop ? console.error : console.warn;
-    write(`\n${stop ? 'Error' : 'Warning'}: the Black Friday sale can't be announced ${stop ? 'now' : 'yet'}:`);
+    write(
+      `\n${stop ? 'Error' : 'Warning'}: ${saleName} (${announcedSale.id}) can't be announced ${stop ? 'now' : 'yet'}:`,
+    );
     for (const p of problems) write(`  - ${p}`);
     if (stop) {
-      write('  (docs/black-friday-2026-runbook.md has the setup; make setup-black-friday VERIFY=1 checks it)');
+      write(
+        `  (make setup-sale SALE=${announcedSale.id} VERIFY=1 checks the setup; ` +
+          'docs/newsletters/SEND-RUNBOOK.md has the steps)',
+      );
       process.exit(1);
     }
   }
   if (saleWindow) {
-    saleOffer = buildSaleEmailPlaceholders(saleWindow.endMs);
+    saleOffer = buildSaleEmailPlaceholders(announcedSale, saleWindow.endMs);
     subject = fillPlaceholders(subject, saleOffer);
     const now = Date.now();
     const newYork = (ms: number) =>
@@ -1040,6 +1109,9 @@ let heldBackReferred = 0;
 // Registrants the sale campaign leaves out because they have held a
 // subscription (a trial counts), so checkout would not sell them the sale.
 let heldBackHeldBefore = 0;
+// Registrants the sale campaign leaves out because they signed up through a
+// campaign code: checkout keeps their campaign rate instead of the sale.
+let heldBackCampaign = 0;
 // Accounts the cohort query matched but that are not customers. Only the
 // `cancelled` audience fills this; see below.
 const notCustomers: Array<{ row: Row; reason: ExclusionReason }> = [];
@@ -1114,16 +1186,30 @@ if (audience === 'subscribers') {
         AND EXISTS (SELECT 1 FROM audit_events pa
                      WHERE pa.user_id = u.id AND pa.type = '${esc(campaignSpec.onlyRecipientsOf)}_sent')`
     : '';
-  // The Black Friday sale is only for members who have never held a
-  // subscription: checkout's hasHeldSubscriptionBefore is a stamped paid welcome
-  // or the churn flag. registrantCore already leaves out the churned; this
-  // leaves out the rest, so the email never promises a price checkout refuses.
+  // A sale is only for members who have never held a subscription: checkout's
+  // hasHeldSubscriptionBefore is a stamped paid welcome or the churn flag.
+  // registrantCore already leaves out the churned; this leaves out the rest, so
+  // the email never promises a price checkout refuses.
   const heldBeforeSql = `paid_welcome_email_sent_at IS NOT NULL`;
-  const firstTimeSql = campaignSpec.blackFridaySale
+  // Nor for a member who signed up through a campaign code (core/campaigns.ts:
+  // a code with a STRIPE_CAMPAIGN_<CODE>_<CADENCE> coupon configured). Checkout
+  // keeps the campaign rate rather than the sale, so the email would promise a
+  // price they can't get. Codes are A-Z0-9 by construction, so they are safe
+  // to inline.
+  const campaignCodes = campaignCodesFromEnv();
+  const campaignSql = campaignCodes.length
+    ? `UPPER(TRIM(COALESCE(referred_by_code, ''))) IN (${campaignCodes.map((c) => `'${esc(c)}'`).join(', ')})`
+    : null;
+  const firstTimeSql = announcedSale
     ? `
-        AND NOT (${heldBeforeSql})`
+        AND NOT (${heldBeforeSql})${
+          campaignSql
+            ? `
+        AND NOT (${campaignSql})`
+            : ''
+        }`
     : '';
-  if (campaignSpec.blackFridaySale) {
+  if (announcedSale) {
     heldBackHeldBefore =
       querySqlite<{ n: number }>(
         dbPath,
@@ -1132,6 +1218,17 @@ if (audience === 'subscribers') {
           WHERE ${registrantCore}${priorCampaignSql}
             AND ${heldBeforeSql};`,
       )[0]?.n ?? 0;
+    if (campaignSql) {
+      heldBackCampaign =
+        querySqlite<{ n: number }>(
+          dbPath,
+          `SELECT COUNT(*) AS n
+             FROM users u
+            WHERE ${registrantCore}${priorCampaignSql}
+              AND NOT (${heldBeforeSql})
+              AND ${campaignSql};`,
+        )[0]?.n ?? 0;
+    }
   }
   // Who the campaign is for, before the account-age ceiling below.
   const registrantFilters = campaignSpec.promoCodeOffer
@@ -1234,10 +1331,14 @@ if (audience === 'registrants') {
         '(checkout applies that discount and hides the code box)',
     );
   }
-  if (campaignSpec.blackFridaySale) {
+  if (announcedSale) {
     console.log(
       `Held back:      ${heldBackHeldBefore} have held a subscription or trial before ` +
         '(the sale is for first-time subscribers)',
+    );
+    console.log(
+      `Held back:      ${heldBackCampaign} signed up through a campaign code ` +
+        '(checkout keeps their campaign rate instead of the sale)',
     );
   }
   if (campaignSpec.onlyRecipientsOf) {
@@ -1261,10 +1362,10 @@ if (audience === 'registrants') {
     } else {
       console.log('Offer:          promotion code, not checked (pass --promo-code to check it and fill the copy)');
     }
-  } else if (campaignSpec.blackFridaySale) {
+  } else if (announcedSale) {
     if (saleOffer) {
       const p = saleOffer;
-      console.log(`Offer:          Black Friday sale, ${p.SALE_PERCENT} off the first year, no code`);
+      console.log(`Offer:          ${saleName} (${announcedSale.id}), ${p.SALE_PERCENT} off the first year, no code`);
       console.log(`  Status:       ${saleStatus}`);
       console.log(`  Deadline:     ${p.SALE_DEADLINE}`);
       console.log(`  Basic monthly ${p.SALE_BASIC_MONTHLY} ${p.SALE_BASIC_MONTHLY_THEN}`);
@@ -1272,7 +1373,7 @@ if (audience === 'registrants') {
       console.log(`  Basic annual  ${p.SALE_BASIC_ANNUAL} ${p.SALE_BASIC_ANNUAL_THEN}`);
       console.log(`  Pro annual    ${p.SALE_PRO_ANNUAL} ${p.SALE_PRO_ANNUAL_THEN}`);
     } else {
-      console.log('Offer:          Black Friday sale, not configured (see the warning above)');
+      console.log(`Offer:          ${saleName} (${announcedSale.id}), not configured (see the warning above)`);
     }
   } else {
     console.log(
@@ -1422,19 +1523,19 @@ if (audience === 'registrants') {
   }
 }
 
-// And for the Black Friday sale: a template that states the sale belongs to a
-// campaign that checks it, and a campaign that checks it has a template that
+// And for a sale: a template that states a sale belongs to a campaign that
+// names (and so checks) it, and a campaign that names one has a template that
 // states the rate and until when.
 {
   const statesSale = html.includes('{{SALE_PERCENT}}') || text.includes('{{SALE_PERCENT}}');
-  if (statesSale && !campaignSpec.blackFridaySale) {
+  if (statesSale && !announcedSale) {
     console.error(
-      `\nError: ${content.html} / ${content.text} states the Black Friday sale, but campaign\n` +
-        `${cli.campaign} is not flagged blackFridaySale, so nothing would check the sale is on.`,
+      `\nError: ${content.html} / ${content.text} states a sale, but campaign\n` +
+        `${cli.campaign} names no sale, so nothing would check the sale is on.`,
     );
     process.exit(1);
   }
-  if (campaignSpec.blackFridaySale) {
+  if (announcedSale) {
     const missing = REQUIRED_SALE_PLACEHOLDERS.filter(
       (k) => !html.includes(`{{${k}}}`) || !text.includes(`{{${k}}}`),
     );

@@ -30,12 +30,8 @@ import {
   planHasFreeTrial,
   type BillingCadence,
 } from '@/core/billingPlans';
-import {
-  BLACK_FRIDAY_SALE,
-  formatSaleDeadline,
-  salePerMonthUsd,
-  salePriceUsd,
-} from '@/core/blackFridaySale';
+import { formatSaleDeadline, salePerMonthUsd, salePriceUsd, type SaleOffer } from '@/core/sale';
+import { saleNames } from '@/core/saleNames';
 import { planRegisterHref } from '@/core/pricingLinks';
 import { dict } from './Client.i18n';
 
@@ -118,12 +114,12 @@ type Props = {
   // The page opens that switch's confirm step, priced; nothing is charged until
   // they confirm the amount.
   finishSwitch: { tier: BillableTier; cadence: Cadence } | null;
-  // When the Black Friday sale ends (ISO), while it is on; null otherwise.
-  // Resolved server-side with the same check checkout applies
-  // (core/stripe.ts isBlackFridayOpen), so the page shows the sale price
-  // exactly when checkout would charge it. The offer itself is
-  // core/blackFridaySale.ts.
-  saleEndsAt: string | null;
+  // The sale that is on (which one, its percentage, when it ends), while it
+  // is on; null otherwise, and null for a visitor on a campaign rate. Resolved
+  // server-side with the same check checkout applies (core/stripe.ts
+  // getOpenSale), so the page shows a sale price exactly when checkout would
+  // charge it. The offers themselves are core/sale.ts.
+  sale: SaleOffer | null;
 };
 
 // What the promo is worth over its whole run: $10 off × 12 months = $120.
@@ -153,8 +149,8 @@ function portalLinkOf(err: unknown): PortalLink | null {
 }
 
 // A plan button subscribes at whatever the card shows. 'trial' is the one other
-// choice: on the Basic monthly card during the Black Friday sale, the regular
-// free trial at the regular price instead of the sale price paid today.
+// choice: on the Basic monthly card during a sale, the regular free trial at
+// the regular price instead of the sale price paid today.
 type SubscribeChoice = 'trial';
 
 type TierAction =
@@ -247,8 +243,8 @@ function periodSuffixKey(cadence: Cadence): string {
   return cadence === 'monthly' ? 'perMonthSuffix' : cadence === 'quarterly' ? 'perQuarterSuffix' : 'perYearSuffix';
 }
 
-// The note under a Black Friday price: how long the sale price lasts on this
-// billing period, and what the plan renews at afterwards.
+// The note under a sale price: how long the sale price lasts on this billing
+// period, and what the plan renews at afterwards.
 const SALE_NOTE_KEY: Record<Cadence, string> = {
   monthly: 'salePriceNoteMonthly',
   quarterly: 'salePriceNoteQuarterly',
@@ -265,9 +261,9 @@ function PriceDisplay({
   cadence: Cadence;
   tier: BillableTier;
   promoActive: boolean;
-  // The Black Friday price is shown on this card (core/blackFridaySale.ts).
-  // Takes precedence over the monthly promo, which checkout never stacks on it.
-  sale: boolean;
+  // The sale whose price is shown on this card (core/sale.ts), or null. Takes
+  // precedence over the monthly promo, which checkout never stacks on it.
+  sale: SaleOffer | null;
   accent: string;
 }) {
   const t = usePageT(dict);
@@ -305,18 +301,18 @@ function PriceDisplay({
               textShadow: '0 0 24px var(--color-brand-primary-soft, rgba(245,180,0,0.35))',
             }}
           >
-            {formatUsd(salePriceUsd(sku))}
+            {formatUsd(salePriceUsd(sku, sale))}
           </span>
           {suffix}
         </div>
         {cadence !== 'monthly' && (
           <div style={{ marginTop: 8, fontSize: 14, fontWeight: 700, color: accent }}>
-            {t('equivalentPerMonth', { price: formatPerMonthUsd(salePerMonthUsd(sku)) })}
+            {t('equivalentPerMonth', { price: formatPerMonthUsd(salePerMonthUsd(sku, sale)) })}
           </div>
         )}
         <div style={{ marginTop: 6, fontSize: 13, color: C.muted, fontWeight: 600 }}>
           {t(SALE_NOTE_KEY[cadence], {
-            pct: BLACK_FRIDAY_SALE.percentOff,
+            pct: sale.percentOff,
             list: formatBilledUsd(display.listPrice),
           })}
         </div>
@@ -448,9 +444,9 @@ function TierCard({
   trialDays: number;
   // The trial starts without a card (core/noCardTrial.ts).
   noCard: boolean;
-  // The card is sold at the Black Friday price, paid today
-  // (core/blackFridaySale.ts). Excludes startsTrial and keepsTrialUntil.
-  sale: boolean;
+  // The sale the card is sold at, paid today (core/sale.ts), or null. Excludes
+  // startsTrial and keepsTrialUntil.
+  sale: SaleOffer | null;
   // On a sale card for a plan that would otherwise trial (Basic monthly): the
   // link text offering the regular free trial at the regular price instead.
   trialInstead: string | null;
@@ -563,7 +559,7 @@ function TierCard({
       </ul>
 
       <CtaButton action={action} busy={busy} tier={tier} onSubscribe={onSubscribe} onChangePlan={onChangePlan} />
-      {(action.kind === 'subscribe' || action.kind === 'link') && (startsTrial || hasGuarantee || sale) && (
+      {(action.kind === 'subscribe' || action.kind === 'link') && (startsTrial || hasGuarantee || sale !== null) && (
         <p style={{ margin: '10px 0 0', fontSize: 12, color: C.muted, textAlign: 'center', fontWeight: 600 }}>
           {startsTrial ? t('noChargeToday') : t('billedTodayNote')}
         </p>
@@ -678,16 +674,19 @@ function LimitedTimeBanner({ deadlineLabel }: { deadlineLabel: string | null }) 
   );
 }
 
-// The Black Friday banner, in place of the limited-time banner while the sale
-// is on for this visitor. Same shimmer and pulse (CSS only, off under reduced
-// motion). The figures come from core/blackFridaySale.ts, the same module
-// checkout reads.
-function BlackFridayBanner({ deadline }: { deadline: string }) {
+// The sale banner, in place of the limited-time banner while a sale is on for
+// this visitor. Same shimmer and pulse (CSS only, off under reduced motion).
+// The figures come from core/sale.ts, the same module checkout reads, and the
+// sale's name from core/saleNames.ts.
+function SaleBanner({ sale, deadline }: { sale: SaleOffer; deadline: string }) {
   const t = usePageT(dict);
+  const { locale } = useLanguage();
+  const names = saleNames(sale.id, locale);
   return (
     <div
       role="status"
-      aria-label="Black Friday sale"
+      aria-label={names.short}
+      data-sale-banner=""
       style={{
         position: 'relative',
         maxWidth: 820,
@@ -707,10 +706,10 @@ function BlackFridayBanner({ deadline }: { deadline: string }) {
       }}
     >
       <div style={{ fontSize: 12, letterSpacing: '0.32em', textTransform: 'uppercase', opacity: 0.92 }}>
-        {t('saleBannerLabel')}
+        {names.banner}
       </div>
       <div style={{ marginTop: 6, fontSize: 'clamp(20px, 2.6vw, 26px)', letterSpacing: '-0.3px', lineHeight: 1.2 }}>
-        {t('saleBannerHeadline', { pct: BLACK_FRIDAY_SALE.percentOff })}
+        {t('saleBannerHeadline', { pct: sale.percentOff })}
       </div>
       <div style={{ marginTop: 4, fontSize: 13, fontWeight: 700, opacity: 0.9 }}>
         {t('saleBannerTerms', { deadline })}
@@ -829,10 +828,10 @@ function BillingComparison({
   cadence: Cadence;
   setCadence: (cadence: Cadence) => void;
   promoActiveByCadence: Record<Cadence, boolean>;
-  // The Black Friday price is on for this visitor: every row shows it, as the
-  // cards do. The sale takes the same share off every plan, so the "Save N%"
-  // against monthly reads the same at sale prices as at list prices.
-  sale: boolean;
+  // The sale whose price is on for this visitor, or null: every row shows it,
+  // as the cards do. The sale takes the same share off every plan, so the
+  // "Save N%" against monthly reads the same at sale prices as at list prices.
+  sale: SaleOffer | null;
 }) {
   const t = usePageT(dict);
   const tiers: Array<{ tier: BillableTier; title: string; accent: string }> = [
@@ -937,12 +936,16 @@ function BillingComparison({
                   const display = planDisplay({ tier, cadence: option });
                   const sku = { tier, cadence: option };
                   const billed = sale
-                    ? salePriceUsd(sku)
+                    ? salePriceUsd(sku, sale)
                     : promo && display.promoPrice != null
                       ? display.promoPrice
                       : display.listPrice;
-                  const perMonth = sale ? salePerMonthUsd(sku) : option === 'monthly' ? billed : display.perMonth;
-                  const discounted = sale || (promo && display.promoPrice != null);
+                  const perMonth = sale
+                    ? salePerMonthUsd(sku, sale)
+                    : option === 'monthly'
+                      ? billed
+                      : display.perMonth;
+                  const discounted = sale !== null || (promo && display.promoPrice != null);
                   return (
                     <td key={tier} style={cellStyle}>
                       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
@@ -1006,7 +1009,7 @@ function BillingComparison({
                         ) : sale ? (
                           <span style={{ fontSize: 12, fontWeight: 600, color: C.muted, lineHeight: 1.4 }}>
                             {t('comparePromoNote', {
-                              months: BLACK_FRIDAY_SALE.months,
+                              months: sale.months,
                               rack: formatBilledUsd(display.listPrice),
                             })}
                           </span>
@@ -1055,7 +1058,7 @@ function PricingClientInner({
   guaranteeUsed,
   noCardTrial,
   finishSwitch,
-  saleEndsAt,
+  sale: saleOffer,
 }: Props) {
   const t = usePageT(dict);
   const { locale } = useLanguage();
@@ -1274,19 +1277,23 @@ function PricingClientInner({
   // independent of the current toggle so it doesn't flicker on cadence change.
   const anyPromoActive = Object.values(promoActiveByCadence).some(Boolean);
 
-  // The Black Friday sale (core/blackFridaySale.ts), shown to a visitor checkout
-  // would sell it to: anyone who may be new (logged out, or signed in and never
+  // The sale that is on (core/sale.ts), shown to a visitor checkout would sell
+  // it to: anyone who may be new (logged out, or signed in and never
   // subscribed). Not a subscriber, not a returning member (the sale is for
   // first-timers only, as checkout enforces), and not a ?reactivate=1 invitee,
-  // whose page is the extended trial their email promised. While the session
-  // loads this reads as eligible, like the page's other new-visitor defaults.
-  // An admin sees it too, as a preview of what new visitors get: their buttons
-  // stay "Admin (no subscription)", so nothing can be bought from it.
-  const saleEligible = saleEndsAt !== null && !hasActiveSubscription && !isResubscribe && !cameFromReactivate;
-  // "Tuesday, December 1", in the member's language, New York time.
+  // whose page is the extended trial their email promised. A visitor on a
+  // campaign rate never gets here: the server sends them no sale. While the
+  // session loads this reads as eligible, like the page's other new-visitor
+  // defaults. An admin sees it too, as a preview of what new visitors get:
+  // their buttons stay "Admin (no subscription)", so nothing can be bought
+  // from it.
+  const saleShown: SaleOffer | null =
+    saleOffer && !hasActiveSubscription && !isResubscribe && !cameFromReactivate ? saleOffer : null;
+  const saleEligible = saleShown !== null;
+  // "Thursday, December 31", in the member's language, New York time.
   const saleDeadline = useMemo(
-    () => (saleEndsAt ? formatSaleDeadline(Date.parse(saleEndsAt), locale) : null),
-    [locale, saleEndsAt],
+    () => (saleOffer ? formatSaleDeadline(Date.parse(saleOffer.endsAt), locale) : null),
+    [locale, saleOffer],
   );
 
   // Preserve the win-back intent across the auth round-trip: a churned member
@@ -1340,12 +1347,12 @@ function PricingClientInner({
         router.push(registerHref);
         return;
       }
-      // Every card shows the Black Friday price while the sale is on for this
-      // member, so a plan button buys at it unless they picked the free trial
-      // instead (Basic monthly). Sent as intent: checkout re-checks the window
-      // and the account, and refuses rather than charging a different price if
-      // the sale closed after this page loaded.
-      const buyAtSale = saleEligible && choice !== 'trial';
+      // Every card shows the sale price while a sale is on for this member, so
+      // a plan button buys at it unless they picked the free trial instead
+      // (Basic monthly). Sent as intent, naming the sale: checkout re-checks
+      // the window and the account, and refuses rather than charging a
+      // different price if that sale closed after this page loaded.
+      const saleToBuy = choice !== 'trial' ? saleShown : null;
       if (currentTier === 'admin') {
         setError(t('errorAdminNoSubscribe'));
         return;
@@ -1363,7 +1370,7 @@ function PricingClientInner({
             selected_plan: tier,
             cadence,
             user_id: authSession?.user?.id,
-            ...(buyAtSale ? { black_friday: true } : {}),
+            ...(saleToBuy ? { sale: saleToBuy.id } : {}),
             ...readUtmParams(),
           });
           await callBilling('/api/billing/checkout', {
@@ -1375,9 +1382,9 @@ function PricingClientInner({
             // Carry the reactivation intent so the server grants the extended
             // trial for an eligible inactive signup (verified server-side).
             ...(cameFromReactivate ? { reactivate: true } : {}),
-            // The member is buying at the Black Friday price (verified
-            // server-side; see buyAtSale above).
-            ...(buyAtSale ? { blackFriday: true } : {}),
+            // The member is buying at this sale's price (verified
+            // server-side; see saleToBuy above).
+            ...(saleToBuy ? { sale: saleToBuy.id } : {}),
           });
         }
       } catch (err) {
@@ -1393,7 +1400,7 @@ function PricingClientInner({
         setBusyTier(null);
       }
     },
-    [authSession?.user?.id, callBilling, cadence, cameFromWinback, cameFromReactivate, currentTier, hasActiveSubscription, isAuthed, refreshSession, registerHref, router, saleEligible, t],
+    [authSession?.user?.id, callBilling, cadence, cameFromWinback, cameFromReactivate, currentTier, hasActiveSubscription, isAuthed, refreshSession, registerHref, router, saleShown, t],
   );
 
   // Existing subscriber switching plan from a card. The server decides: a
@@ -1569,8 +1576,8 @@ function PricingClientInner({
   //     charged in-app) — not a paid member's switch (the guarantee covers a
   //     subscription's first payment only), not the plan they are already on,
   //     and not for someone who has already used their one refund.
-  //   • during the Black Friday sale, for a visitor it applies to: every card is
-  //     the sale price, paid today and final, with no money-back guarantee
+  //   • during a sale, for a visitor it applies to: every card is the sale
+  //     price, paid today and final, with no money-back guarantee
   //     (checkout leaves sale purchases uncovered), and the trial plan offers
   //     its free trial at the regular price as the alternative (trialInstead).
   const cardTerms = useCallback(
@@ -1581,7 +1588,7 @@ function PricingClientInner({
           startsTrial: false,
           hasGuarantee: false,
           keepsTrial: false,
-          sale: true,
+          sale: saleShown,
           trialInstead: planTrials,
         };
       }
@@ -1593,7 +1600,7 @@ function PricingClientInner({
       const guaranteeReachable = !hasActiveSubscription || subscriptionStatus === 'trialing';
       const hasGuarantee =
         !startsTrial && !planTrials && !keepsTrial && guaranteeReachable && !isCurrentPlan && !guaranteeUsed;
-      return { startsTrial, hasGuarantee, keepsTrial, sale: false, trialInstead: false };
+      return { startsTrial, hasGuarantee, keepsTrial, sale: null, trialInstead: false };
     },
     [
       cadence,
@@ -1603,6 +1610,7 @@ function PricingClientInner({
       hasActiveSubscription,
       isResubscribe,
       saleEligible,
+      saleShown,
       subscriptionStatus,
       trialPlans,
       trialProUpgradeUntil,
@@ -1634,10 +1642,10 @@ function PricingClientInner({
       const label = tier === 'basic' ? t('basicTitle') : t('proTitle');
       // A trial card keeps the word "trial" ("Start Basic Trial"); a card sold
       // under the guarantee says what it is — a subscription, billed today; a
-      // sale card names the sale ("Get Basic at 50% off").
+      // sale card names the sale ("Get Basic at 40% off").
       const { startsTrial, sale } = cardTerms(tier);
       const primaryLabel = sale
-        ? t('saleCtaLabel', { label, pct: BLACK_FRIDAY_SALE.percentOff })
+        ? t('saleCtaLabel', { label, pct: sale.percentOff })
         : startsTrial
           ? t('startTrialLabel', { label })
           : t('subscribeToLabel', { label });
@@ -1680,7 +1688,7 @@ function PricingClientInner({
   // against monthly still holds, but next to a struck-through price it reads
   // as the sale discount, which it is not. The comparison table below keeps it.
   const savingsHighlight = (tier: BillableTier): string[] => {
-    if (saleEligible) return [t('saleHighlight')];
+    if (saleShown) return [saleNames(saleShown.id, locale).short];
     const pct = planDisplay({ tier, cadence }).savingsPct;
     return pct != null ? [t('saveHighlight', { pct })] : [];
   };
@@ -1702,7 +1710,7 @@ function PricingClientInner({
         }
         @media (prefers-reduced-motion: reduce) {
           [aria-label="Limited time offer"],
-          [aria-label="Black Friday sale"] {
+          [data-sale-banner] {
             animation: none !important;
           }
         }
@@ -1729,8 +1737,8 @@ function PricingClientInner({
                   {t('heroTrialTitle')}
                 </h1>
                 <p style={{ margin: '0 auto 12px', maxWidth: 760, color: C.light, fontSize: 20, lineHeight: 1.6, fontWeight: 600 }}>
-                  {saleEligible
-                    ? t('heroTrialSubtitleSale', { pct: BLACK_FRIDAY_SALE.percentOff, days: trialDaysDisplay })
+                  {saleShown
+                    ? t('heroTrialSubtitleSale', { pct: saleShown.percentOff, days: trialDaysDisplay })
                     : t('heroTrialSubtitle', { days: trialDaysDisplay })}
                 </p>
                 <p style={{ margin: '0 auto 14px', maxWidth: 760, color: C.amber, fontSize: 15, lineHeight: 1.7, fontWeight: 700 }}>
@@ -1775,8 +1783,8 @@ function PricingClientInner({
             </div>
           )}
 
-          {saleEligible && saleDeadline ? (
-            <BlackFridayBanner deadline={saleDeadline} />
+          {saleShown && saleDeadline ? (
+            <SaleBanner sale={saleShown} deadline={saleDeadline} />
           ) : (
             anyPromoActive && <LimitedTimeBanner deadlineLabel={promoDeadlineLabel} />
           )}
@@ -2074,7 +2082,7 @@ function PricingClientInner({
             cadence={cadence}
             setCadence={setCadence}
             promoActiveByCadence={promoActiveByCadence}
-            sale={saleEligible}
+            sale={saleShown}
           />
 
           <PlanComparison />
@@ -2160,10 +2168,10 @@ function PricingClientInner({
                 </li>
                 {/* The sale's terms, stated with the rest of the policy while it
                     runs (to anyone, so the page is the record of what was sold). */}
-                {saleEndsAt && saleDeadline && (
+                {saleOffer && saleDeadline && (
                   <li>
-                    <strong>{t('salePolicyLabel')}</strong>{' '}
-                    {t('salePolicyBody', { deadline: saleDeadline, pct: BLACK_FRIDAY_SALE.percentOff })}
+                    <strong>{saleNames(saleOffer.id, locale).policy}</strong>{' '}
+                    {t('salePolicyBody', { deadline: saleDeadline, pct: saleOffer.percentOff })}
                   </li>
                 )}
                 <li>

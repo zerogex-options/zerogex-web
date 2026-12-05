@@ -48,7 +48,8 @@ import {
   type DigestSale,
   type SymbolSnapshot,
 } from '../core/dailyLevelsDigest.ts';
-import { BLACK_FRIDAY_SALE, formatSaleDeadline, openSaleWindow } from '../core/blackFridaySale.ts';
+import { SALES, findOpenSale, formatSaleDeadline } from '../core/sale.ts';
+import { saleNames } from '../core/saleNames.ts';
 import { mailboxKey } from '../core/mailboxKey.ts';
 import { summarizeForecastHistory, FORECAST_HISTORY_LIMIT, type ForecastDateEntry, type HistorySummary } from '../core/trackRecord.ts';
 import {
@@ -187,7 +188,11 @@ for (const key of [
   'ZEROGEX_API_TOKEN', 'ZEROGEX_API_KEY', 'ZEROGEX_API_BASE_URL',
   'RESEND_API_KEY', 'RESEND_FROM_EMAIL', 'NEXT_PUBLIC_APP_URL',
   'NEXT_PUBLIC_NYSE_HOLIDAYS', 'AUTH_DB_PATH', 'ZEROGEX_END_USER_TOKEN_SECRET',
-  'STRIPE_COUPON_BLACK_FRIDAY', 'BLACK_FRIDAY_START_AT', 'BLACK_FRIDAY_END_AT',
+  // Every sale's three keys (core/sale.ts), and the campaign coupons, which
+  // decide who is a campaign member and so not a sale recipient
+  // (core/campaigns.ts, read by levelsMailboxesWithoutSale).
+  ...SALES.flatMap((s) => [s.env.couponId, s.env.startAt, s.env.endAt]),
+  ...Object.keys(envLocal).filter((k) => /^STRIPE_CAMPAIGN_[A-Z0-9]+_(MONTHLY|QUARTERLY|ANNUAL)$/.test(k)),
 ]) {
   if (!process.env[key] && envLocal[key]) process.env[key] = envLocal[key];
 }
@@ -196,20 +201,16 @@ const API_BASE = (process.env.ZEROGEX_API_BASE_URL || 'http://127.0.0.1:8000').r
 const API_TOKEN = process.env.ZEROGEX_API_TOKEN || process.env.ZEROGEX_API_KEY;
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://zerogex.io').replace(/\/+$/, '');
 
-// The Black Friday sale (core/blackFridaySale.ts), while it is on: the same
-// three keys and the same openSaleWindow checkout reads. A recipient it is for
-// gets a short sale line in place of the usual paid-plans paragraph; see the
-// send loop for who that is.
-const saleWindow = openSaleWindow(
-  {
-    couponId: process.env.STRIPE_COUPON_BLACK_FRIDAY,
-    startAt: process.env.BLACK_FRIDAY_START_AT,
-    endAt: process.env.BLACK_FRIDAY_END_AT,
-  },
-  Date.now(),
-);
-const sale: DigestSale | null = saleWindow
-  ? { percentOff: BLACK_FRIDAY_SALE.percentOff, deadline: formatSaleDeadline(saleWindow.endMs) }
+// The sale that is on, if any (core/sale.ts): the same keys and the same
+// findOpenSale checkout reads. A recipient it is for gets a short sale line in
+// place of the usual paid-plans paragraph; see the send loop for who that is.
+const openSale = findOpenSale((key) => process.env[key], Date.now());
+const sale: DigestSale | null = openSale
+  ? {
+      name: saleNames(openSale.sale.id, 'en').short,
+      percentOff: openSale.sale.percentOff,
+      deadline: formatSaleDeadline(openSale.window.endMs),
+    }
   : null;
 
 if (!API_TOKEN) {
@@ -409,15 +410,16 @@ const { recipients, alreadySent } = listLevelsDigestRecipients(sessionDate, args
 if (alreadySent > 0) console.log(`Already sent:     ${alreadySent} (got the ${sessionDate} digest earlier, skipped)`);
 console.log(`This run:         ${recipients.length}`);
 
-// The inboxes whose account has, or had, a plan: the sale is for first-time
-// subscribers, so they keep the usual paragraph. Read only while the sale is on.
+// The inboxes whose account has, or had, a plan, or signed up through a
+// campaign code: the sale is for first-time subscribers without a campaign
+// rate, so they keep the usual paragraph. Read only while a sale is on.
 const withoutSale = sale ? levelsMailboxesWithoutSale() : new Set<string>();
 const saleFor = (email: string): DigestSale | null => (sale && !withoutSale.has(mailboxKey(email)) ? sale : null);
 if (sale) {
   const getsSale = recipients.filter((r) => saleFor(r.email)).length;
   console.log(
-    `Black Friday:     on until ${sale.deadline}; the sale line goes to ${getsSale} of ${recipients.length} ` +
-      '(the rest have, or had, a plan)',
+    `${`${sale.name}:`.padEnd(18)}on until ${sale.deadline}; the sale line goes to ${getsSale} of ${recipients.length} ` +
+      '(the rest have, or had, a plan, or a campaign rate)',
   );
 }
 

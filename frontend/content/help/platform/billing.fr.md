@@ -30,7 +30,7 @@ Pro, ainsi que toutes les formules trimestrielles et annuelles, est facturé dè
 - Le paiement est intégralement remboursé sur la carte utilisée (il apparaît généralement sous 5 à 10 jours ouvrés).
 - Votre abonnement est annulé et l'accès payant prend fin dès l'émission du remboursement.
 - La garantie est limitée à **un remboursement par client** - par compte, adresse e-mail ou carte - et ne couvre pas les renouvellements.
-- Les prix promotionnels sont définitifs : un achat à prix promotionnel, comme l'offre Black Friday, n'est pas couvert.
+- Les prix promotionnels sont définitifs : un achat à prix promotionnel, comme l'offre des fêtes, n'est pas couvert.
 
 ## Comment gérer votre abonnement
 

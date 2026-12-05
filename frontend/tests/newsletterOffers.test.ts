@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { REQUIRED_OFFER_PLACEHOLDERS, buildOfferPlaceholders } from '../core/promoCodeOffer.ts';
-import { REQUIRED_SALE_PLACEHOLDERS, buildSaleEmailPlaceholders } from '../core/blackFridayEmail.ts';
+import { REQUIRED_SALE_PLACEHOLDERS, buildSaleEmailPlaceholders } from '../core/saleEmail.ts';
+import { SALES, getSale } from '../core/sale.ts';
 
 // Guards the two ways a newsletter can promise something the app will not
 // deliver. Both have already happened once, in the 2026-08 registrants send:
@@ -59,7 +60,8 @@ test('every newsletter href separates query parameters with &amp;, not a raw &',
 type CampaignFlags = {
   grantsExtendedTrial: boolean;
   promoCodeOffer: boolean;
-  blackFridaySale: boolean;
+  // The sale the campaign announces (core/sale.ts id), or null.
+  sale: string | null;
   hasRegistrants: boolean;
   registrantHtml: string | null;
   registrantText: string | null;
@@ -90,7 +92,7 @@ function campaignFlags(): Map<string, CampaignFlags> {
     found.set(starts[i].key, {
       grantsExtendedTrial: /grantsExtendedTrial:\s*true/.test(block),
       promoCodeOffer: /promoCodeOffer:\s*true/.test(block),
-      blackFridaySale: /blackFridaySale:\s*true/.test(block),
+      sale: block.match(/^\s+sale:\s*'([^']+)',$/m)?.[1] ?? null,
       hasRegistrants: /registrants:\s*\{/.test(block),
       registrantHtml: html,
       registrantText: text,
@@ -176,14 +178,18 @@ test('a registrants email offering a {{PROMO_CODE}} belongs to a promoCodeOffer 
   }
 });
 
-test('a registrants email stating the Black Friday sale belongs to a blackFridaySale campaign, and states the sale', () => {
+test('a registrants email stating a sale belongs to a campaign that names the sale, and states it', () => {
   // The sender checks the sale is on and fills its rate, deadline and prices
-  // only for a flagged campaign; an unflagged template would ship raw braces,
-  // and a flagged one that never states the rate and deadline promises nothing.
+  // only for a campaign that names a sale; an unflagged template would ship raw
+  // braces, and a flagged one that never states the rate and deadline promises
+  // nothing.
   const flags = campaignFlags();
-  assert.equal(flags.get('2026-11-black-friday')?.blackFridaySale, true);
-  assert.equal(flags.get('2026-11-black-friday-last-call')?.blackFridaySale, true);
+  assert.equal(flags.get('2026-11-black-friday')?.sale, 'black_friday_2026');
+  assert.equal(flags.get('2026-11-black-friday-last-call')?.sale, 'black_friday_2026');
+  assert.equal(flags.get('2026-12-holiday-sale')?.sale, 'holiday_2026');
+  assert.equal(flags.get('2026-12-holiday-sale-last-call')?.sale, 'holiday_2026');
   for (const [key, spec] of flags) {
+    if (spec.sale) assert.ok(getSale(spec.sale), `${key}: sale ${spec.sale} is not defined in core/sale.ts`);
     if (!spec.registrantHtml || !spec.registrantText) continue;
     const bodies = [spec.registrantHtml, spec.registrantText].map((f) =>
       fs.readFileSync(path.join(NEWSLETTER_DIR, f), 'utf8'),
@@ -191,12 +197,12 @@ test('a registrants email stating the Black Friday sale belongs to a blackFriday
     const statesSale = bodies.some((b) => b.includes('{{SALE_PERCENT}}'));
     assert.equal(
       statesSale,
-      spec.blackFridaySale,
+      spec.sale !== null,
       statesSale
-        ? `${key}: the registrants email states {{SALE_PERCENT}} but the campaign is not flagged blackFridaySale`
-        : `${key}: flagged blackFridaySale but the registrants email never states {{SALE_PERCENT}}`,
+        ? `${key}: the registrants email states {{SALE_PERCENT}} but the campaign names no sale`
+        : `${key}: names sale ${spec.sale} but the registrants email never states {{SALE_PERCENT}}`,
     );
-    if (!spec.blackFridaySale) continue;
+    if (!spec.sale) continue;
     for (const [i, body] of bodies.entries()) {
       for (const placeholder of REQUIRED_SALE_PLACEHOLDERS) {
         assert.ok(
@@ -204,6 +210,30 @@ test('a registrants email stating the Black Friday sale belongs to a blackFriday
           `${key}: ${[spec.registrantHtml, spec.registrantText][i]} is missing {{${placeholder}}}`,
         );
       }
+    }
+  }
+});
+
+test('a sale email sent under the 2026-12-03 Terms says the sale price is final', () => {
+  // From the Terms of 2026-12-03 on, a purchase at a sale price is final: not
+  // covered by the money-back guarantee, and checkout leaves the stamp off.
+  // Black Friday went out before that and said the opposite; every later sale
+  // email must state the new terms and never promise a refund.
+  for (const [key, spec] of campaignFlags()) {
+    if (!spec.sale || spec.sale === 'black_friday_2026') continue;
+    if (!spec.registrantHtml || !spec.registrantText) continue;
+    for (const file of [spec.registrantHtml, spec.registrantText]) {
+      const body = fs
+        .readFileSync(path.join(NEWSLETTER_DIR, file), 'utf8')
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/&rsquo;/g, '’')
+        .replace(/\s+/g, ' ');
+      assert.match(
+        body,
+        /it['’]s final: sale purchases aren['’]t covered by our 7-day money-back guarantee/,
+        `${key}: ${file} must say the sale price is final`,
+      );
+      assert.doesNotMatch(body, /covered by our 7-day money-back guarantee instead|full refund/, `${key}: ${file} promises a refund`);
     }
   }
 });
@@ -245,7 +275,9 @@ test('every {{PLACEHOLDER}} in a newsletter is one the sender fills', () => {
       trialPlans: new Set(['basic:monthly']),
     }),
   );
-  const saleKeys = Object.keys(buildSaleEmailPlaceholders(Date.parse('2026-12-02T04:59:59Z')));
+  const saleKeys = SALES.flatMap((sale) =>
+    Object.keys(buildSaleEmailPlaceholders(sale, Date.parse(sale.defaults.endAt))),
+  );
   const known = new Set(['UNSUB_URL', 'DISCOUNT_LABEL', 'DISCOUNT_SHORT', ...offerKeys, ...saleKeys]);
   const files = fs.readdirSync(NEWSLETTER_DIR).filter((f) => f.endsWith('.html') || f.endsWith('.txt'));
   for (const file of files) {

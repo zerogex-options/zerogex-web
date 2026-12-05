@@ -1,17 +1,21 @@
 #!/usr/bin/env node
 // Run from the frontend/ directory (nvm 22):
-//   node --experimental-strip-types --no-warnings scripts/setup-black-friday.mts \
+//   node --experimental-strip-types --no-warnings scripts/setup-sale.mts [--sale <id>] \
 //     [--dry-run | --yes | --verify] [--start-at <ISO|none>] [--end-at <ISO>] [--coupon-id <id>]
-// or from the repo root: make setup-black-friday [YES=1 | VERIFY=1]
+// or from the repo root:
+//   make setup-holiday-sale [YES=1 | VERIFY=1]          (the 2026 holiday sale)
+//   make setup-sale SALE=<id> [YES=1 | VERIFY=1]        (any sale in core/sale.ts)
 //
-// The Stripe side of the Black Friday 2026 sale. The offer and its rules are
-// core/blackFridaySale.ts; the operator steps are docs/black-friday-2026-runbook.md.
+// The Stripe side of a sale (core/sale.ts SALES: holiday_2026, the default, and
+// black_friday_2026). The offers and their rules are core/sale.ts; the operator
+// steps are each sale's runbook (docs/holiday-sale-2026-runbook.md,
+// docs/black-friday-2026-runbook.md).
 //
-//   • THE COUPON: 50% off, repeating for 12 months, under a fixed id so a re-run
-//     reuses it. One coupon serves all six plans: a repeating coupon discounts
-//     every invoice in its first 12 months whatever the billing period, so that
-//     is twelve monthly payments, four quarterly payments or the first annual
-//     payment.
+//   • THE COUPON: the sale's percent off, repeating for 12 months, under a fixed
+//     id so a re-run reuses it. One coupon serves all six plans: a repeating
+//     coupon discounts every invoice in its first 12 months whatever the billing
+//     period, so that is twelve monthly payments, four quarterly payments or the
+//     first annual payment.
 //
 // It prints the .env.local lines to paste (the coupon and the window). It never
 // edits .env.local, never changes or deletes an existing Stripe object, and
@@ -24,16 +28,17 @@
 //   --yes      Creates the coupon if it is missing (only when the dry run is
 //              clean), then prints the lines.
 //   --verify   Read-only check of the LIVE configuration in .env.local; exits 1
-//              on any problem: the coupon against the advertised 50% off for 12
-//              months and against every plan's product, the window, and whether
-//              the sale is scheduled, open or over. Run it after pasting the
-//              lines and restarting.
+//              on any problem: the coupon against the advertised rate for 12
+//              months and against every plan's product, the window, whether the
+//              sale is scheduled, open or over, and whether another sale's
+//              window overlaps it. Run it after pasting the lines and
+//              restarting.
 //
 // WHY THE COUPON HAS NO redeem_by
-//   The window is the clock (core/stripe.ts isBlackFridayOpen): checkout stops
-//   attaching the coupon the moment BLACK_FRIDAY_END_AT passes. A redeem_by on
-//   the coupon would be a second clock, and if it ran out first, every sale
-//   checkout would fail until someone noticed.
+//   The window is the clock (core/stripe.ts getOpenSale): checkout stops
+//   attaching the coupon the moment the sale's <SALE>_END_AT passes. A
+//   redeem_by on the coupon would be a second clock, and if it ran out first,
+//   every sale checkout would fail until someone noticed.
 
 import Stripe from 'stripe';
 
@@ -47,32 +52,29 @@ import {
   type BillableTier,
 } from '../core/billingPlans.ts';
 import {
-  BLACK_FRIDAY_SALE,
+  SALES,
   formatSaleDeadline,
+  getSale,
   isSaleWindowOpen,
   parseSaleWindow,
   salePayments,
   salePriceUsd,
-} from '../core/blackFridaySale.ts';
+  type Sale,
+  type SaleWindow,
+} from '../core/sale.ts';
+import { saleNames } from '../core/saleNames.ts';
 
 type Mode = 'dry-run' | 'yes' | 'verify';
-type Args = { mode: Mode; startAt: string; endAt: string; couponId: string; help: boolean };
+type Args = {
+  mode: Mode;
+  sale: Sale;
+  startAt: string;
+  endAt: string;
+  couponId: string;
+  help: boolean;
+};
 
-// 12:00 AM on Thursday, November 19 in New York (EST is UTC-5), to the end of
-// Tuesday, December 1. Opened early: the plan was Black Friday, November 27,
-// until a customer asked on the 18th. The end is the last second of December
-// 1, so the page reads "Ends Tuesday, December 1".
-const DEFAULT_START_AT = '2026-11-19T05:00:00Z';
-const DEFAULT_END_AT = '2026-12-02T04:59:59Z';
-
-// Fixed identifier: what makes --yes idempotent.
-const DEFAULT_COUPON_ID = 'ZGX_BLACK_FRIDAY_2026_50_OFF_12M';
-// Customer-facing: Stripe prints a coupon's name on checkout and on invoices.
-const COUPON_NAME = `Black Friday: ${BLACK_FRIDAY_SALE.percentOff}% off your first year`;
-
-const COUPON_KEY = 'STRIPE_COUPON_BLACK_FRIDAY';
-const START_KEY = 'BLACK_FRIDAY_START_AT';
-const END_KEY = 'BLACK_FRIDAY_END_AT';
+const DEFAULT_SALE_ID = 'holiday_2026';
 
 // Same pin as core/stripe.ts, so the objects read here have the shapes the app sees.
 const STRIPE_API_VERSION = '2025-02-24.acacia';
@@ -80,23 +82,24 @@ const STRIPE_API_VERSION = '2025-02-24.acacia';
 const TIER_LABEL: Record<BillableTier, string> = { basic: 'Basic', pro: 'Pro' };
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = {
-    mode: 'dry-run',
-    startAt: DEFAULT_START_AT,
-    endAt: DEFAULT_END_AT,
-    couponId: DEFAULT_COUPON_ID,
-    help: false,
-  };
+  let saleId = DEFAULT_SALE_ID;
+  // Null until given: the defaults belong to the sale, which --sale may name
+  // after them.
+  let startAt: string | null = null;
+  let endAt: string | null = null;
+  let couponId: string | null = null;
+  let help = false;
   const modes = new Set<Mode>();
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--dry-run') modes.add('dry-run');
     else if (arg === '--yes' || arg === '-y') modes.add('yes');
     else if (arg === '--verify') modes.add('verify');
-    else if (arg === '--start-at') args.startAt = (argv[++i] ?? '').trim();
-    else if (arg === '--end-at') args.endAt = (argv[++i] ?? '').trim();
-    else if (arg === '--coupon-id') args.couponId = (argv[++i] ?? '').trim();
-    else if (arg === '--help' || arg === '-h') args.help = true;
+    else if (arg === '--sale') saleId = (argv[++i] ?? '').trim();
+    else if (arg === '--start-at') startAt = (argv[++i] ?? '').trim();
+    else if (arg === '--end-at') endAt = (argv[++i] ?? '').trim();
+    else if (arg === '--coupon-id') couponId = (argv[++i] ?? '').trim();
+    else if (arg === '--help' || arg === '-h') help = true;
     else {
       console.error(`Error: unknown argument "${arg}".`);
       process.exit(1);
@@ -106,38 +109,61 @@ function parseArgs(argv: string[]): Args {
     console.error('Error: --dry-run, --yes and --verify are mutually exclusive.');
     process.exit(1);
   }
-  args.mode = [...modes][0] ?? 'dry-run';
-  if (!args.couponId) {
+  const sale = getSale(saleId);
+  if (!sale) {
+    console.error(`Error: --sale must be one of ${SALES.map((s) => s.id).join(', ')} (got "${saleId}").`);
+    process.exit(1);
+  }
+  if (couponId === '') {
     console.error('Error: --coupon-id needs a value.');
     process.exit(1);
   }
-  if (args.startAt.toLowerCase() === 'none') args.startAt = '';
-  return args;
+  const start = startAt ?? sale.defaults.startAt ?? '';
+  return {
+    mode: [...modes][0] ?? 'dry-run',
+    sale,
+    startAt: start.toLowerCase() === 'none' ? '' : start,
+    endAt: endAt ?? sale.defaults.endAt,
+    couponId: couponId ?? sale.defaults.couponId,
+    help,
+  };
+}
+
+function saleName(sale: Sale): string {
+  return saleNames(sale.id, 'en').short;
 }
 
 function usage() {
+  const lines = SALES.map(
+    (s) =>
+      `  ${s.id.padEnd(19)} ${saleName(s)}: ${s.percentOff}% off for ${s.months} months. Coupon ${s.defaults.couponId},\n` +
+      `  ${''.padEnd(19)} ${s.defaults.startAt ? `opens ${s.defaults.startAt}` : 'opens when the app restarts with the lines'}, ` +
+      `closes ${s.defaults.endAt}.\n` +
+      `  ${''.padEnd(19)} Keys: ${s.env.couponId}, ${s.env.startAt}, ${s.env.endAt}.`,
+  ).join('\n');
   console.log(`Usage:
-  node --experimental-strip-types --no-warnings scripts/setup-black-friday.mts \\
+  node --experimental-strip-types --no-warnings scripts/setup-sale.mts [--sale <id>] \\
     [--dry-run | --yes | --verify] [--start-at <ISO|none>] [--end-at <ISO>] [--coupon-id <id>]
 
-Creates the Black Friday coupon (${BLACK_FRIDAY_SALE.percentOff}% off, repeating for ${BLACK_FRIDAY_SALE.months} months) and prints the
+Creates a sale's coupon (its percent off, repeating for 12 months) and prints the
 .env.local lines. Never edits .env.local or any existing Stripe object.
 
+      --sale <id>          The sale (default ${DEFAULT_SALE_ID}). One of:
+${lines}
       --dry-run            Read-only preview (the default).
   -y, --yes                Create the coupon if it is missing, then print the lines.
       --verify             Read-only check of the live configuration; exits 1 on
                            any problem.
-      --start-at <ISO>     When the sale opens (default ${DEFAULT_START_AT}, 12:00 AM
-                           ET on Thursday, November 19). "none" opens it as soon
-                           as the app restarts with the lines in place.
-      --end-at <ISO>       When it closes (default ${DEFAULT_END_AT}, the end
-                           of Tuesday, December 1 in New York).
-      --coupon-id <id>     The coupon's id (default ${DEFAULT_COUPON_ID}).
+      --start-at <ISO>     When the sale opens (default: the sale's, above).
+                           "none" opens it as soon as the app restarts with the
+                           lines in place.
+      --end-at <ISO>       When it closes (default: the sale's, above).
+      --coupon-id <id>     The coupon's id (default: the sale's, above).
   -h, --help               Show this help.
 
 Reads STRIPE_SECRET_KEY, STRIPE_PRICE_BASIC_MONTHLY, STRIPE_PRICE_PRO_MONTHLY,
-${COUPON_KEY}, ${START_KEY}, ${END_KEY}, PROMO_END_AT and BILLING_TRIAL_PLANS
-from the environment or .env.local.`);
+every sale's three keys, PROMO_END_AT and BILLING_TRIAL_PLANS from the
+environment or .env.local.`);
 }
 
 // ---------------------------------------------------------------------------
@@ -222,6 +248,16 @@ if (args.help) {
   process.exit(0);
 }
 
+const SALE = args.sale;
+const COUPON_KEY = SALE.env.couponId;
+const START_KEY = SALE.env.startAt;
+const END_KEY = SALE.env.endAt;
+// Customer-facing: Stripe prints a coupon's name on checkout and on invoices.
+// "Holiday sale: 40% off your first year".
+const COUPON_NAME = `${saleName(SALE)}: ${SALE.percentOff}% off your first year`;
+// What this run's output calls itself.
+const SCRIPT = `setup-sale (${SALE.id})`;
+
 loadEnvLocal();
 
 const secretKey = env('STRIPE_SECRET_KEY');
@@ -276,21 +312,21 @@ function couponFindings(
 ): { errors: string[]; warnings: string[] } {
   const errors: string[] = [];
   const warnings: string[] = [];
-  const want = BLACK_FRIDAY_SALE.percentOff;
+  const want = SALE.percentOff;
   if (!coupon.valid) errors.push('is no longer valid (expired or used up), so every sale checkout would fail');
   if (coupon.percent_off == null) {
     errors.push(`takes a fixed ${usd((coupon.amount_off ?? 0) / 100)} off, but the page advertises ${want}% off`);
   } else if (coupon.percent_off !== want) {
     errors.push(`takes ${coupon.percent_off}% off, but the page advertises ${want}% off`);
   }
-  if (coupon.duration !== 'repeating' || coupon.duration_in_months !== BLACK_FRIDAY_SALE.months) {
+  if (coupon.duration !== 'repeating' || coupon.duration_in_months !== SALE.months) {
     const lasts =
       coupon.duration === 'repeating'
         ? `${coupon.duration_in_months} months`
         : coupon.duration === 'once'
           ? 'one invoice'
           : 'forever';
-    errors.push(`lasts ${lasts}, but the page advertises the first ${BLACK_FRIDAY_SALE.months} months`);
+    errors.push(`lasts ${lasts}, but the page advertises the first ${SALE.months} months`);
   }
   if (coupon.redeem_by != null) {
     const redeemByMs = coupon.redeem_by * 1000;
@@ -326,9 +362,9 @@ function printSalePrices() {
   for (const tier of BILLABLE_TIERS) {
     for (const cadence of BILLING_CADENCES) {
       const sku = { tier, cadence };
-      const payments = salePayments(sku);
+      const payments = salePayments(sku, SALE);
       note(
-        `${TIER_LABEL[tier]} ${cadence}: ${usd(LIST_PRICE_USD[tier][cadence])} → ${usd(salePriceUsd(sku))} ` +
+        `${TIER_LABEL[tier]} ${cadence}: ${usd(LIST_PRICE_USD[tier][cadence])} → ${usd(salePriceUsd(sku, SALE))} ` +
           `for the first ${payments === 1 ? 'payment' : `${payments} payments`}`,
       );
     }
@@ -336,7 +372,7 @@ function printSalePrices() {
 }
 
 // The window's own problems, and how the page and checkout will treat it now.
-function checkWindow(startAt: string, endAt: string, label: { start: string; end: string }): number | null {
+function checkWindow(startAt: string, endAt: string, label: { start: string; end: string }): SaleWindow | null {
   const saleWindow = parseSaleWindow(startAt, endAt);
   if (!saleWindow) {
     if (!endAt) problem(`${label.end} is not set: the sale is off.`);
@@ -366,7 +402,35 @@ function checkWindow(startAt: string, endAt: string, label: { start: string; end
   } else {
     ok('Open now: with the coupon set, the page shows the sale and checkout applies it.');
   }
-  return saleWindow.endMs;
+  return saleWindow;
+}
+
+// Another sale configured to run at the same time as this window. Only one sale
+// is on at a time: core/sale.ts findOpenSale takes the first in SALES order
+// that is on, so an overlap shows one sale and silently hides the other.
+function checkOtherSales(saleWindow: SaleWindow | null) {
+  if (!saleWindow) return;
+  const now = Date.now();
+  let clear = true;
+  for (const other of SALES) {
+    if (other.id === SALE.id) continue;
+    const couponSet = env(other.env.couponId) !== null;
+    const otherWindow = parseSaleWindow(env(other.env.startAt), env(other.env.endAt));
+    if (!couponSet || !otherWindow) continue;
+    // A window with no start is open from the restart that loaded it: from now,
+    // for this purpose.
+    const from = Math.max(saleWindow.startMs ?? now, otherWindow.startMs ?? now, now);
+    const to = Math.min(saleWindow.endMs, otherWindow.endMs);
+    if (from >= to) continue;
+    clear = false;
+    const first = SALES.find((s) => s.id === SALE.id || s.id === other.id)!;
+    warn(
+      `${saleName(other)} (${other.id}) is configured to run at the same time ` +
+        `(${other.env.startAt} / ${other.env.endAt}, with ${other.env.couponId} set). Only one sale is on at a ` +
+        `time, and ${saleName(first)} would win. Clear ${other.env.endAt} for the sale that shouldn't run.`,
+    );
+  }
+  if (clear) ok('No other sale is configured to run at the same time.');
 }
 
 // ---------------------------------------------------------------------------
@@ -374,13 +438,18 @@ function checkWindow(startAt: string, endAt: string, label: { start: string; end
 // ---------------------------------------------------------------------------
 
 async function runSetup(apply: boolean): Promise<number> {
-  console.log(`setup-black-friday: ${apply ? 'CREATE' : 'dry run (read-only)'}, Stripe ${liveMode ? 'LIVE' : 'test'} mode`);
+  console.log(`${SCRIPT}: ${apply ? 'CREATE' : 'dry run (read-only)'}, Stripe ${liveMode ? 'LIVE' : 'test'} mode`);
+  console.log(`${saleName(SALE)}: ${SALE.percentOff}% off every payment in a first-time member's first ${SALE.months} months.`);
 
   heading('Products (from the monthly prices)');
   const products = await tierProducts();
 
   heading('Window');
-  const endMs = checkWindow(args.startAt, args.endAt, { start: '--start-at', end: '--end-at' });
+  const saleWindow = checkWindow(args.startAt, args.endAt, { start: '--start-at', end: '--end-at' });
+  const endMs = saleWindow?.endMs ?? null;
+
+  heading('Other sales');
+  checkOtherSales(saleWindow);
 
   heading(`Coupon ${args.couponId}`);
   const existing = await retrieveCoupon(args.couponId);
@@ -397,8 +466,8 @@ async function runSetup(apply: boolean): Promise<number> {
     }
   } else {
     plan(
-      `${apply ? 'Creating' : 'Would create'} coupon ${args.couponId}: ${BLACK_FRIDAY_SALE.percentOff}% off, repeating for ` +
-        `${BLACK_FRIDAY_SALE.months} months, no product limit, no redemption cap, no redeem-by date, named "${COUPON_NAME}".`,
+      `${apply ? 'Creating' : 'Would create'} coupon ${args.couponId}: ${SALE.percentOff}% off, repeating for ` +
+        `${SALE.months} months, no product limit, no redemption cap, no redeem-by date, named "${COUPON_NAME}".`,
     );
   }
 
@@ -413,11 +482,11 @@ async function runSetup(apply: boolean): Promise<number> {
   if (!existing && apply) {
     const created = await stripe.coupons.create({
       id: args.couponId,
-      percent_off: BLACK_FRIDAY_SALE.percentOff,
+      percent_off: SALE.percentOff,
       duration: 'repeating',
-      duration_in_months: BLACK_FRIDAY_SALE.months,
+      duration_in_months: SALE.months,
       name: COUPON_NAME,
-      metadata: { purpose: 'black_friday_2026' },
+      metadata: { purpose: SALE.id },
     });
     ok(`Created coupon ${created.id}.`);
     couponReady = true;
@@ -431,8 +500,8 @@ async function runSetup(apply: boolean): Promise<number> {
     note('This was a dry run and the coupon does not exist yet: run again with YES=1 to create it first.');
   } else {
     note('Paste these into frontend/.env.local, replacing any existing line for the same key, then:');
-    note('  make restart                     (env is read at start-up; no rebuild needed)');
-    note('  make setup-black-friday VERIFY=1 (must end "no problems")');
+    note('  make restart                                (env is read at start-up; no rebuild needed)');
+    note(`  make setup-sale SALE=${SALE.id} VERIFY=1${' '.repeat(Math.max(1, 18 - SALE.id.length))}(must end "no problems")`);
   }
   return 0;
 }
@@ -442,13 +511,18 @@ async function runSetup(apply: boolean): Promise<number> {
 // ---------------------------------------------------------------------------
 
 async function runVerify(): Promise<number> {
-  console.log(`setup-black-friday: verify (read-only), Stripe ${liveMode ? 'LIVE' : 'test'} mode`);
+  console.log(`${SCRIPT}: verify (read-only), Stripe ${liveMode ? 'LIVE' : 'test'} mode`);
+  console.log(`${saleName(SALE)}: ${SALE.percentOff}% off every payment in a first-time member's first ${SALE.months} months.`);
 
   heading('Products (from the monthly prices)');
   const products = await tierProducts();
 
   heading(`Window (${START_KEY} / ${END_KEY})`);
-  const endMs = checkWindow(env(START_KEY) ?? '', env(END_KEY) ?? '', { start: START_KEY, end: END_KEY });
+  const saleWindow = checkWindow(env(START_KEY) ?? '', env(END_KEY) ?? '', { start: START_KEY, end: END_KEY });
+  const endMs = saleWindow?.endMs ?? null;
+
+  heading('Other sales');
+  checkOtherSales(saleWindow);
 
   heading(`Coupon (${COUPON_KEY})`);
   const couponId = env(COUPON_KEY);

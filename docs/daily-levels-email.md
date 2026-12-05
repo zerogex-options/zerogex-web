@@ -220,19 +220,23 @@ block images by default and Gmail proxies the rest.
 
 ## During a sale
 
-While the Black Friday sale is on (`STRIPE_COUPON_BLACK_FRIDAY` set and the
-time inside `BLACK_FRIDAY_START_AT` to `BLACK_FRIDAY_END_AT`, the same rule the
-pricing page and checkout use), the closing paragraph that pitches the paid
-plans becomes a Black Friday line: the percent off, the last day, and a link to
-`/pricing`. It goes only to subscribers the sale is for. An address that
-belongs to an account with a current plan or trial, a comped plan, or one held
-before (a lapsed trial counts) gets the usual paragraph, because checkout
-wouldn't sell them the sale. Addresses are compared by inbox, so a Gmail dot or
-`+tag` variant counts as the same address. Subscribers with no account get the
-line.
+While a sale is on (`frontend/core/sale.ts`: its coupon key set and the time
+inside its window, the same rule the pricing page and checkout use; for the
+2026 holiday sale that is `STRIPE_COUPON_HOLIDAY_SALE` and
+`HOLIDAY_SALE_START_AT` to `HOLIDAY_SALE_END_AT`), the closing paragraph that
+pitches the paid plans becomes a sale line named after the sale ("Holiday
+sale: every paid plan is 40% off for your first year, through Thursday,
+December 31."): the percent off, the last day, and a link to `/pricing`. It
+goes only to subscribers the sale is for. An address that belongs to an
+account with a current plan or trial, a comped plan, or one held before (a
+lapsed trial counts) gets the usual paragraph, because checkout wouldn't sell
+them the sale. So does an account that signed up through a campaign code (the
+business card): checkout keeps its campaign rate instead of the sale.
+Addresses are compared by inbox, so a Gmail dot or `+tag` variant counts as the
+same address. Subscribers with no account get the line.
 
 Nothing to switch on or off: the line stops when the window closes. The run's
-preamble prints `Black Friday: on until ...; the sale line goes to N of M`.
+preamble prints `Holiday sale:     on until ...; the sale line goes to N of M`.
 Rendering is `renderDailyLevelsEmail(..., { sale })` in
 `frontend/core/dailyLevelsDigest.ts`; the address check is
 `levelsMailboxesWithoutSale()` in `frontend/core/levelsSubscribers.ts`.
@@ -249,7 +253,8 @@ Read from `frontend/.env.local` or the process env:
 | `NEXT_PUBLIC_APP_URL` | yes | Link and image base. |
 | `NEXT_PUBLIC_NYSE_HOLIDAYS` | recommended | Unset degrades guard 1 to weekends-only. |
 | `AUTH_DB_PATH` | yes | Also mirrored into the unit's `ReadWritePaths` by the deploy step. |
-| `STRIPE_COUPON_BLACK_FRIDAY`, `BLACK_FRIDAY_START_AT`, `BLACK_FRIDAY_END_AT` | no | The sale window. All set and the time inside it: the sale line goes out (see "During a sale"). |
+| Each sale's coupon and window: `STRIPE_COUPON_HOLIDAY_SALE`, `HOLIDAY_SALE_START_AT`, `HOLIDAY_SALE_END_AT` (and Black Friday's `STRIPE_COUPON_BLACK_FRIDAY`, `BLACK_FRIDAY_START_AT`, `BLACK_FRIDAY_END_AT`) | no | A coupon set and the time inside its window: that sale's line goes out (see "During a sale"). |
+| `STRIPE_CAMPAIGN_<CODE>_<CADENCE>` | no | The campaign codes. Accounts that signed up through one don't get the sale line. |
 
 ## Operating
 

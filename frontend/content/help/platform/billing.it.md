@@ -30,7 +30,7 @@ Pro, e ogni piano trimestrale e annuale, viene addebitato al momento dell'iscriz
 - Il pagamento viene rimborsato per intero sulla carta con cui hai pagato (di solito compare entro 5-10 giorni lavorativi).
 - Il tuo abbonamento viene annullato e l'accesso a pagamento termina non appena il rimborso viene emesso.
 - La garanzia è limitata a **un rimborso per cliente** - per account, indirizzo email o carta - e non copre i rinnovi.
-- I prezzi in offerta sono definitivi: un acquisto a prezzo di offerta, come l'offerta Black Friday, non è coperto.
+- I prezzi in offerta sono definitivi: un acquisto a prezzo di offerta, come l'offerta delle feste, non è coperto.
 
 ## Come gestire il tuo abbonamento
 

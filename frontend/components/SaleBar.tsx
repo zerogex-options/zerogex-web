@@ -6,17 +6,21 @@ import { usePathname } from 'next/navigation';
 import { ArrowRight, X } from 'lucide-react';
 import { useAuthSession } from '@/hooks/useAuthSession';
 import { useLanguage, usePageT } from '@/core/LanguageContext';
-import { BLACK_FRIDAY_SALE, formatSaleDeadline } from '@/core/blackFridaySale';
-import { dict } from './BlackFridayBar.i18n';
+import { formatSaleDeadline } from '@/core/sale';
+import { saleNames } from '@/core/saleNames';
+import { dict } from './SaleBar.i18n';
 
-// The site-wide Black Friday bar: a strip along the bottom of every page for a
-// signed-in member the sale is for, linking to /pricing, where the sale prices
-// are. Who it's for, and whether the sale is on, is decided server-side per
-// request and arrives on the session as user.blackFridayEndsAt
-// (core/serverAuth.ts, core/blackFridaySale.ts showsSaleBanner): a free
-// account with no current plan or trial that has never held one, which is
-// exactly who checkout sells the sale to. Statically rendered pages can't show
-// a sale that has ended, because nothing here reads a clock or an env.
+// The site-wide sale bar (Black Friday, the holiday sale: core/sale.ts): a strip
+// along the bottom of every page for someone the sale is for, linking to
+// /pricing, where the sale prices are. Who it's for, and whether a sale is on,
+// is decided server-side per request and arrives on the session
+// (core/serverAuth.ts): as user.sale for a signed-in member checkout would sell
+// the sale to (a free account with no current plan or trial that has never
+// held one, and no campaign rate: core/sale.ts showsSaleBanner), and as sale
+// for a visitor who isn't signed in and didn't arrive through a campaign link.
+// The sale ads land visitors on free pages, and the offer has to be on the page
+// they land on. Statically rendered pages can't show a sale that has ended,
+// because nothing here reads a clock or an env.
 //
 // Dismissible. The dismissal is remembered in this browser for the rest of the
 // sale (keyed on its end, so a later sale shows again). Not shown where it
@@ -24,7 +28,7 @@ import { dict } from './BlackFridayBar.i18n';
 // sign-in and legal pages, and the bare pages embedded or screenshotted
 // elsewhere.
 
-const DISMISS_KEY = 'zgx.blackFridayBar.dismissed';
+const DISMISS_KEY = 'zgx.saleBar.dismissed';
 
 const HIDDEN_ROUTES = new Set([
   '/pricing',
@@ -59,12 +63,21 @@ function readDismissed(endsAt: string | null): boolean {
   }
 }
 
-export default function BlackFridayBar() {
+// fullWidth: the page has no sidebar (ClientLayout's standalone routes: the
+// landing page, the free levels pages the sale ads land on, /pricing), so the
+// bar runs edge to edge instead of clearing a sidebar that isn't there.
+// --zgx-nav-width is stamped on <html> for every page, sidebar or not.
+export default function SaleBar({ fullWidth = false }: { fullWidth?: boolean }) {
   const t = usePageT(dict);
   const { locale } = useLanguage();
   const pathname = usePathname();
   const { data: authSession } = useAuthSession();
-  const endsAt = authSession?.authenticated ? (authSession.user?.blackFridayEndsAt ?? null) : null;
+  const sale = authSession
+    ? authSession.authenticated
+      ? (authSession.user?.sale ?? null)
+      : (authSession.sale ?? null)
+    : null;
+  const endsAt = sale?.endsAt ?? null;
 
   const storedDismissed = useSyncExternalStore(
     noopSubscribe,
@@ -87,15 +100,18 @@ export default function BlackFridayBar() {
     setClosed(true);
   }, [endsAt]);
 
-  if (!endsAt || !deadline || storedDismissed || closed || isBarHiddenOn(pathname)) return null;
+  if (!sale || !endsAt || !deadline || storedDismissed || closed || isBarHiddenOn(pathname)) {
+    return null;
+  }
+  const names = saleNames(sale.id, locale);
 
   return (
     <div
       role="region"
-      aria-label="Black Friday sale"
+      aria-label={names.short}
       // left in the class list, not the style: an inline left would beat the
       // lg: class that clears the fixed sidebar, as <main>'s padding does.
-      className="left-0 lg:left-[var(--zgx-nav-width,0px)]"
+      className={fullWidth ? 'left-0' : 'left-0 lg:left-[var(--zgx-nav-width,0px)]'}
       style={{
         position: 'fixed',
         right: 0,
@@ -135,9 +151,9 @@ export default function BlackFridayBar() {
             whiteSpace: 'nowrap',
           }}
         >
-          {t('label')}
+          {names.short}
         </span>
-        <span>{t('text', { pct: BLACK_FRIDAY_SALE.percentOff, deadline })}</span>
+        <span>{t('text', { pct: sale.percentOff, deadline })}</span>
         <Link
           href="/pricing"
           style={{

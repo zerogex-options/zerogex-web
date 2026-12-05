@@ -2,6 +2,7 @@
 
 import { useCallback, useSyncExternalStore } from 'react';
 import { hasTierAccess, TierId } from '@/core/auth';
+import type { SaleOffer } from '@/core/sale';
 
 type SessionUser = {
   id: string;
@@ -26,10 +27,10 @@ type SessionUser = {
   // the free trial for these users, so the pricing UI shows "Subscribe" copy
   // rather than promising a trial they won't get.
   hasPriorPaid?: boolean;
-  // When the Black Friday sale ends (ISO), while it's on and this member is
-  // someone it's for; null/absent otherwise. Decided server-side per request
-  // (core/serverAuth.ts). Drives components/BlackFridayBar.tsx.
-  blackFridayEndsAt?: string | null;
+  // The sale that is on, while it's on and this member is someone it's for;
+  // null/absent otherwise. Decided server-side per request (core/serverAuth.ts).
+  // Drives components/SaleBar.tsx.
+  sale?: SaleOffer | null;
   // True iff users.email_verified_at is set. Gates /api/billing/checkout
   // server-side; the pricing/founding clients show a "verify your email"
   // banner when false so the user can resend the link.
@@ -60,6 +61,10 @@ type SessionResponse = {
   authenticated: boolean;
   user?: SessionUser;
   expiresAt?: string;
+  // For a visitor who isn't signed in: the sale that is on, unless they arrived
+  // through a campaign link (core/serverAuth.ts saleOfferForVisitor). A signed-in
+  // member's is user.sale.
+  sale?: SaleOffer | null;
 };
 
 // ── Shared session store ─────────────────────────────────────────────────────

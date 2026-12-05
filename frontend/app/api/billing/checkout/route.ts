@@ -6,14 +6,13 @@ import { FOUNDING_LOCKIN_DEADLINE_ISO, isFoundingLockinOpen } from '@/core/found
 import {
   getActivePromoCouponId,
   getAppUrl,
-  getBlackFridayCouponId,
   getFoundingIntroCouponId,
   getFoundingPromoCode,
+  getOpenSale,
   getStripe,
   getWinbackCouponId,
   isBillableTier,
   isBillingCadence,
-  isBlackFridayOpen,
   isPaidSignupDisabled,
   isSkuSellable,
   skuHasFreeTrial,
@@ -23,7 +22,7 @@ import {
   type BillingCadence,
 } from '@/core/stripe';
 import { MONEY_BACK_GUARANTEE_DAYS } from '@/core/billingPlans';
-import { SALE_REFUSAL_MESSAGE, decideSaleCheckout } from '@/core/blackFridaySale';
+import { SALE_REFUSAL_MESSAGE, decideSaleCheckout, getSale, type SaleId } from '@/core/sale';
 import { checkoutSubmitMessage, type CheckoutProtection } from '@/core/checkoutDisclosure';
 import { normalizeLocale } from '@/core/i18n/locales';
 import { getRefereeCouponId, isReferralProgramEnabled } from '@/core/referrals';
@@ -290,6 +289,7 @@ export async function POST(request: NextRequest) {
     foundingCode?: unknown;
     winback?: unknown;
     reactivate?: unknown;
+    sale?: unknown;
     blackFriday?: unknown;
   };
 
@@ -328,13 +328,22 @@ export async function POST(request: NextRequest) {
   // server-side below from reactivation_email_sent_at + trial eligibility, never
   // trusted from the client.
   const reactivationRequested = body.reactivate === true || body.reactivate === '1';
-  // The member picked the Black Friday price on the pricing page. Like the two
-  // flags above it grants nothing alone: decideSaleCheckout below re-derives
-  // the entitlement from the sale window and the account. What it adds is the
-  // member's choice on Basic monthly (the sale price today instead of the free
-  // trial), and a refusal, rather than a different price, if the sale closed
-  // after the page was loaded.
-  const saleRequested = body.blackFriday === true;
+  // The sale the member picked on the pricing page (its id, core/sale.ts). Like
+  // the two flags above it grants nothing alone: decideSaleCheckout below
+  // re-derives the entitlement from the sale window and the account. What it
+  // adds is the member's choice on Basic monthly (the sale price today instead
+  // of the free trial), and a refusal, rather than a different price, if that
+  // sale closed after the page was loaded. A page from before the sales were
+  // generalized sent blackFriday: true; it still asks for the Black Friday sale,
+  // which is over, so it is refused rather than sold another sale's price. An
+  // id that names no sale is refused the same way.
+  const requestedSaleId: string | null =
+    typeof body.sale === 'string' && body.sale.length > 0
+      ? body.sale
+      : body.blackFriday === true
+        ? ('black_friday_2026' satisfies SaleId)
+        : null;
+  const saleRequested = requestedSaleId !== null;
 
   const db = getDb();
   const row = db
@@ -488,18 +497,24 @@ export async function POST(request: NextRequest) {
         ? TRIAL_PERIOD_DAYS
         : null;
 
-  // The Black Friday sale (core/blackFridaySale.ts): half off the first year for
-  // a first-time member who pays today. It never comes with a free trial: on a
-  // plan that would trial (Basic monthly, or any plan for a reactivation
-  // invitee) it applies only when the member picked the sale price, and then
-  // the trial is dropped and the payment taken today. It is exclusive, so it
-  // replaces whatever resolveDiscount found (a referral bonus, a partner or
-  // campaign rate) instead of stacking with it. Founding and win-back rates
-  // never meet it: both belong to accounts that have held a subscription, and
-  // the sale is for first-timers only.
+  // The sale that is on, if any (core/sale.ts: Black Friday, the holiday
+  // sale): its percentage off the first year for a first-time member who pays
+  // today. It never comes with a free trial: on a plan that would trial (Basic
+  // monthly, or any plan for a reactivation invitee) it applies only when the
+  // member picked the sale price, and then the trial is dropped and the payment
+  // taken today. It is exclusive, so it replaces whatever resolveDiscount found
+  // (a referral bonus, a partner rate) instead of stacking with it, except a
+  // campaign rate: an account that signed up through a campaign code keeps it
+  // and is never sold the sale (the business card's 50% off the first year is
+  // at least as good). Founding and win-back rates never meet it: both belong
+  // to accounts that have held a subscription, and the sale is for first-timers
+  // only.
+  const openSale = getOpenSale();
   const saleDecision = decideSaleCheckout({
-    saleOpen: isBlackFridayOpen(),
+    saleOpen:
+      openSale !== null && (requestedSaleId === null || openSale.sale.id === getSale(requestedSaleId)?.id),
     firstTime: !hasHeldSubscriptionBefore,
+    campaignMember: normalizeCampaignCode(row?.referred_by_code ?? null) !== null,
     trialOtherwise: trialDaysWithoutSale !== null,
     saleRequested,
   });
@@ -512,9 +527,10 @@ export async function POST(request: NextRequest) {
       { status: saleDecision.reason === 'closed' ? 410 : 403 },
     );
   }
-  // isBlackFridayOpen already required the coupon, so a 'sale' decision always
-  // has one; the null check only keeps the types honest.
-  const saleCouponId = saleDecision.kind === 'sale' ? getBlackFridayCouponId() : null;
+  // A 'sale' decision needs an open sale, and getOpenSale only returns one with
+  // its coupon set; the null checks only keep the types honest.
+  const appliedSale = saleDecision.kind === 'sale' ? openSale : null;
+  const saleCouponId = appliedSale?.couponId ?? null;
   const saleApplied = saleCouponId !== null;
   const discountResult = saleCouponId !== null ? saleDiscount(saleCouponId) : resolvedDiscount;
   const trialDays = saleApplied ? null : trialDaysWithoutSale;
@@ -567,13 +583,14 @@ export async function POST(request: NextRequest) {
   // time): the terms line, the banner and the stamp all leave it out rather
   // than promise a refund the Account page would then refuse.
   //
-  // A purchase at a sale price (the Black Friday sale) is never covered, on any
-  // plan: sale prices are final. The Black Friday 2026 sale covered them; the
-  // founder dropped that after several sale buyers refunded within the week. The Terms
-  // exclude sale purchases from the guarantee, the pricing page and Stripe's
-  // terms line say so before payment ('sale_final' below), and leaving off the
-  // money_back stamp is all the refund flow needs: it reads only the stamp
-  // (core/moneyBackGuarantee.ts isCoveredStart).
+  // A purchase at a sale price (Black Friday, the holiday sale) is never
+  // covered, on any plan: sale prices are final. The Black Friday 2026 sale
+  // covered them at first; the founder dropped that after several sale buyers
+  // refunded within the week. The Terms exclude sale purchases from the
+  // guarantee, the pricing page and Stripe's terms line say so before payment
+  // ('sale_final' below), and leaving off the money_back stamp is all the
+  // refund flow needs: it reads only the stamp (core/moneyBackGuarantee.ts
+  // isCoveredStart).
   const guaranteeUsed = hasPriorMoneyBackRefund({
     userId: actor.user.id,
     email: actor.user.email,
@@ -764,9 +781,11 @@ export async function POST(request: NextRequest) {
         ...(discountResult.campaignApplied && discountResult.campaignCode
           ? { campaign_code: discountResult.campaignCode }
           : {}),
-        // Bought at the Black Friday price. Observability: lets the sale's
-        // signups be counted in Stripe (search subscriptions by metadata).
-        ...(saleApplied ? { black_friday: '1' } : {}),
+        // Bought at a sale price, and which sale (core/sale.ts). Observability:
+        // lets each sale's signups be counted in Stripe (search subscriptions
+        // by metadata, e.g. sale:'holiday_2026'). Black Friday signups carry
+        // black_friday: '1' instead, from before the sales were generalized.
+        ...(appliedSale ? { sale: appliedSale.sale.id } : {}),
         // Started without a card. The webhook copies it onto the users row
         // (no_card_trial_subscription_id), and every trial email and page that
         // would otherwise promise a charge reads it from there.
@@ -853,7 +872,7 @@ export async function POST(request: NextRequest) {
     userId: actor.user.id,
     email: actor.user.email,
     ip: getClientIp(request),
-    message: `tier=${tier} cadence=${cadence} heldBefore=${hasHeldSubscriptionBefore ? '1' : '0'} everPaid=${everPaid ? '1' : '0'} founding=${discountResult.foundingApplied ? '1' : '0'} foundingRestore=${foundingRestore ? '1' : '0'} referral=${discountResult.referralApplied ? '1' : '0'} partner=${discountResult.partnerApplied ? '1' : '0'} winback=${discountResult.winbackApplied ? '1' : '0'} reactivate=${reactivationEligible ? '1' : '0'} moneyBack=${moneyBackCovered ? '1' : guaranteeUsed ? 'used' : '0'} campaign=${discountResult.campaignApplied && discountResult.campaignCode ? discountResult.campaignCode : '0'} blackFriday=${saleApplied ? (saleRequested ? 'chosen' : 'auto') : '0'} trial=${foundingTrialEndUnix ? 'founding_july1' : trialDays ? `${trialDays}d` : '0'} card=${trialDays || foundingTrialEndUnix ? (noCardTrial ? '0' : '1') : 'na'}${noCardEnabled && siblingHadTrial ? ' noCardRefused=inbox' : ''} session=${session.id}`,
+    message: `tier=${tier} cadence=${cadence} heldBefore=${hasHeldSubscriptionBefore ? '1' : '0'} everPaid=${everPaid ? '1' : '0'} founding=${discountResult.foundingApplied ? '1' : '0'} foundingRestore=${foundingRestore ? '1' : '0'} referral=${discountResult.referralApplied ? '1' : '0'} partner=${discountResult.partnerApplied ? '1' : '0'} winback=${discountResult.winbackApplied ? '1' : '0'} reactivate=${reactivationEligible ? '1' : '0'} moneyBack=${moneyBackCovered ? '1' : guaranteeUsed ? 'used' : '0'} campaign=${discountResult.campaignApplied && discountResult.campaignCode ? discountResult.campaignCode : '0'} sale=${appliedSale ? `${appliedSale.sale.id}:${saleRequested ? 'chosen' : 'auto'}` : '0'} trial=${foundingTrialEndUnix ? 'founding_july1' : trialDays ? `${trialDays}d` : '0'} card=${trialDays || foundingTrialEndUnix ? (noCardTrial ? '0' : '1') : 'na'}${noCardEnabled && siblingHadTrial ? ' noCardRefused=inbox' : ''} session=${session.id}`,
   });
 
   return NextResponse.json({ url: session.url });
@@ -883,11 +902,11 @@ type DiscountResolution =
     }
   | { ok: false; status: number; error: string };
 
-// The Black Friday coupon alone: the sale is exclusive, so no second coupon is
-// stacked and none of the other offers' flags are set. Partner commission and
-// campaign attribution do not depend on these flags (both follow
-// users.referred_by_code), so a partner still earns commission on a sale
-// signup, on the sale price, and a campaign signup is still counted.
+// The sale's coupon alone: the sale is exclusive, so no second coupon is
+// stacked and none of the other offers' flags are set. Partner commission does
+// not depend on these flags (it follows users.referred_by_code), so a partner
+// still earns commission on a sale signup, on the sale price. A campaign signup
+// never reaches here: checkout never sells it the sale.
 function saleDiscount(couponId: string): Extract<DiscountResolution, { ok: true }> {
   return {
     ok: true,

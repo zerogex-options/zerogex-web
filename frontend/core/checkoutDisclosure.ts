@@ -13,8 +13,8 @@
 //               is issued, and the one-refund-per-customer limit — stated here,
 //               before payment, because a limit first mentioned at refund time
 //               is not a limit the customer agreed to.
-//   sale_final  a purchase at a sale price (core/blackFridaySale.ts): paid
-//               today and final, with no money-back guarantee — said here, at
+//   sale_final  a purchase at a sale price (core/sale.ts): paid today and
+//               final, with no money-back guarantee — said here, at
 //               the point of payment, so nobody buys a sale price expecting the
 //               refund every other paid-up-front plan carries.
 //   none        the automatic renewal alone (a returning member on the trial

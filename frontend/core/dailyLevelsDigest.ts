@@ -338,13 +338,16 @@ const FOOTER_LINKS: ReadonlyArray<{ path: string; label: string; blurb: string }
 
 export type RenderedEmail = { subject: string; text: string; html: string };
 
-// The Black Friday sale, for a recipient it's for (scripts/send-daily-levels.mts
-// decides: the sale is on, and no account on their inbox has held a plan).
-// Replaces the closing paid-plans paragraph rather than adding a second pitch.
+// The sale that is on (core/sale.ts), for a recipient it's for
+// (scripts/send-daily-levels.mts decides: a sale is on, no account on their
+// inbox has held a plan, and none signed up through a campaign code). Replaces
+// the closing paid-plans paragraph rather than adding a second pitch.
 export type DigestSale = {
-  // 50
+  // "Holiday sale" (core/saleNames.ts, English: the email is in English)
+  name: string;
+  // 40
   percentOff: number;
-  // "Tuesday, December 1" (core/blackFridaySale.ts formatSaleDeadline)
+  // "Thursday, December 31" (core/sale.ts formatSaleDeadline)
   deadline: string;
 };
 
@@ -394,7 +397,7 @@ export function renderDailyLevelsEmail(
     ...FOOTER_LINKS.map((l) => `  ${l.label}\u00a0- ${l.blurb}\n    ${site}${l.path}`),
     '',
     sale
-      ? `Black Friday: every paid plan is ${sale.percentOff}% off for your first year, through ${sale.deadline}. Live intraday levels, dealer flow and signals are what the paid plans add. See the sale prices: ${site}/pricing`
+      ? `${sale.name}: every paid plan is ${sale.percentOff}% off for your first year, through ${sale.deadline}. Live intraday levels, dealer flow and signals are what the paid plans add. See the sale prices: ${site}/pricing`
       : `Live intraday levels, dealer flow and signals are what the paid plans add. Start with a 7-day free trial on Basic (no charge until the trial ends), or pick any other plan with a 7-day money-back guarantee: ${site}/pricing`,
     '',
     '---',
@@ -503,7 +506,7 @@ export function renderDailyLevelsEmail(
       ${
         sale
           ? `<p style="margin:20px 0 0; padding:14px 16px; background:#fdeeed; border-left:4px solid #f45854; border-radius:6px; font-size:13px; line-height:1.55; color:#12283c;">
-        <strong>Black Friday:</strong> every paid plan is ${escapeHtml(String(sale.percentOff))}% off for your first year, through ${escapeHtml(sale.deadline)}.
+        <strong>${escapeHtml(sale.name)}:</strong> every paid plan is ${escapeHtml(String(sale.percentOff))}% off for your first year, through ${escapeHtml(sale.deadline)}.
         Live intraday levels, dealer flow and signals are what the paid plans add.
         <a href="${escapeHtml(`${site}/pricing`)}" style="color:#cc352f; font-weight:700;">See the sale prices &rarr;</a>
       </p>`

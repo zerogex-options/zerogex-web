@@ -63,7 +63,7 @@ test('the pricing page shows sale cards as final, without the guarantee note', (
 
 test('the help pages and the FAQ say a sale price is final', () => {
   const bullets: Record<string, RegExp> = {
-    'billing.md': /^- Sale prices are final: a purchase at a sale price, such as the Black Friday sale, isn't covered\.$/m,
+    'billing.md': /^- Sale prices are final: a purchase at a sale price, such as the holiday sale, isn't covered\.$/m,
     'billing.it.md': /^- I prezzi in offerta sono definitivi:/m,
     'billing.de.md': /^- Angebotspreise sind endgültig:/m,
     'billing.es.md': /^- Los precios de oferta son definitivos:/m,
