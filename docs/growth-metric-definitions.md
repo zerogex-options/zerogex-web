@@ -202,10 +202,37 @@ word of mouth.
 
 ## Revenue at risk
 
-Scheduled cancellations priced exactly the way the MRR snapshot prices a
-subscriber: map the price id to a SKU, take the founding rate where it applies,
+Scheduled cancellations priced the way the MRR snapshot's list-price pass prices
+a subscriber: map the price id to a SKU, take the founding rate where it applies,
 and let an unmappable price contribute **$0 rather than a guess**. The amount
 table is monthly-normalized, so an annual contract at risk is twelve of those.
+Sale and promo discounts are not taken off here, so a canceling member on a
+discount is counted at list.
+
+## Paying MRR (Revenue tab)
+
+What members actually pay, net of every discount: sales, the monthly promo, save
+offers, founding rates and older prices. Each active subscriber counts at their
+**latest paid first-payment or renewal invoice** on their current subscription at
+their current price, less anything refunded on it (money-back and courtesy
+refunds), divided by the months it covers. A coupon that repeats for a year is on
+every one of those invoices, so the figure tracks it while it lasts and returns
+to full price on the first renewal after it ends.
+
+- **Free first month** (the refer-a-friend month, a 100%-off code): $0, because
+  that is what they pay and Stripe raises no paid invoice for it.
+- **No invoice for their current plan yet** (they subscribed or switched plans
+  since the nightly Stripe import, `make backfill-stripe-invoices`): list price,
+  and the card says how many.
+- **Plan-change prorations** never set a member's monthly amount: they are the
+  new price less a credit for the old plan.
+- **Trials** have paid nothing; "paying + trials" adds them at list.
+
+The figure **at list price** stays on the card, with the difference beside it.
+The trend line is drawn the same way for every past day, from the invoices that
+covered it, so the trend and the "target in" estimate are net from the first
+day. The dotted "at list price" line is the old estimate, as it was recorded.
+Implemented in `frontend/core/netMrr.ts`; tests in `frontend/tests/netMrr.test.ts`.
 
 ## Checking it by hand
 

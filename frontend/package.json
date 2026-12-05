@@ -31,6 +31,7 @@
     "test:options-calendar": "node --experimental-strip-types --test tests/optionsCalendar.test.ts",
     "test:news-headlines": "node --experimental-strip-types --test tests/newsHeadlines.test.ts",
     "test:mrr": "node --experimental-strip-types --test tests/mrr.test.ts",
+    "test:net-mrr": "node --experimental-strip-types --test tests/netMrr.test.ts",
     "test:campaigns": "node --experimental-strip-types --test tests/campaigns.test.ts",
     "test:stripe-invoice-preview": "node --experimental-strip-types --test tests/stripeInvoicePreview.test.ts",
     "test:newsletter-offers": "node --experimental-strip-types --test tests/newsletterOffers.test.ts",
