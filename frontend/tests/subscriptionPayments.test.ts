@@ -1,14 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   acceptsSubscriptionPaymentStamp,
   freeFirstPeriodsFromAudit,
+  hasPaidInvoiceAfterOpening,
   isFreeFirstPeriodInvoice,
+  isNothingOwedInvoice,
   isPaidUpFrontSignup,
   isSubscriptionPaymentEvidence,
   SUBSCRIPTION_PAYMENT_AUDIT_TYPES,
 } from '../core/subscriptionPayments.ts';
-import { buildSubscriberLedger, type LedgerPaymentEvent } from '../core/subscriberBucket.ts';
+import { buildSubscriberLedger, classifySubscriberBucket, type LedgerPaymentEvent } from '../core/subscriberBucket.ts';
 
 // The rule deciding which audit rows prove a SUBSCRIPTION's own invoice was
 // paid, plus the ledger behaviour that depends on it. Both halves matter and
@@ -19,11 +22,15 @@ import { buildSubscriberLedger, type LedgerPaymentEvent } from '../core/subscrib
 // The real message shapes, verbatim from the writers:
 //   stripe_invoice_paid   — app/api/webhooks/stripe/route.ts, the invoice.paid case
 //   stripe_first_payment  — app/api/webhooks/stripe/route.ts, maybeStampFirstPayment
-const invoicePaid = (over: { id?: string; sub?: string; amount?: number; reason?: string } = {}) =>
+// A stripe_invoice_paid row ends at `price=` unless it was written after
+// `total=` was added to it; pass `total` for that newer shape. Both stay in the
+// audit table for good, so both are real.
+const invoicePaid = (over: { id?: string; sub?: string; amount?: number; reason?: string; total?: number } = {}) =>
   `Invoice ${over.id ?? 'in_1'} paid for sub ${over.sub ?? 'sub_1'}`
   + ` amount=${over.amount ?? 1900}`
   + ` billing_reason=${over.reason ?? 'subscription_cycle'}`
-  + ' period_end=1792064603 price=price_pro';
+  + ' period_end=1792064603 price=price_pro'
+  + (over.total === undefined ? '' : ` total=${over.total}`);
 
 const firstPayment = (sub = 'sub_1') =>
   `First payment cleared on sub ${sub} (invoice in_1, 1900 usd)`;
@@ -69,7 +76,9 @@ test('the $0 trial-OPENING invoice never counts', () => {
     ),
     false,
   );
-  // $0 for any OTHER reason is a real billing period bought with credit.
+  // $0 for any OTHER reason still counts on the audit trail: the row cannot say
+  // whether credit paid it (a month bought) or a discount covered it (nothing
+  // bought). The webhook can, and only stamps the first (isNothingOwedInvoice).
   assert.equal(
     isSubscriptionPaymentEvidence('stripe_invoice_paid', invoicePaid({ amount: 0, reason: 'subscription_cycle' })),
     true,
@@ -87,6 +96,240 @@ test('an unparseable amount is kept, not dropped', () => {
     ),
     true,
   );
+});
+
+// ── Bought, or covered by a discount ───────────────────────────────────────
+// Two kinds of invoice after a subscription's first settle at amount_paid = 0,
+// and maybeStampFirstPayment (the Stripe webhook route) counts only one of them
+// as a payment. Account credit pays an invoice that bills the price, so its
+// total stays at the price: the month was bought. A discount covering the whole
+// invoice takes the total to 0: nothing was.
+
+test('a renewal a 100%-off code covered owed nothing', () => {
+  // A code 100% off for three months, at its first renewal: $59 billed, $59 off.
+  // The refer-a-friend first month free on a trial's first invoice reads the same.
+  assert.equal(isNothingOwedInvoice({ amountPaid: 0, total: 0 }), true);
+  // Below zero too: credit for unused time on a plan change, larger than the charge.
+  assert.equal(isNothingOwedInvoice({ amountPaid: 0, total: -400 }), true);
+});
+
+test('an invoice paid with banked referral credit bought the month', () => {
+  // $19 billed, nothing off, paid from the customer balance.
+  assert.equal(isNothingOwedInvoice({ amountPaid: 0, total: 1900 }), false);
+  // Credit paying what a partial discount left.
+  assert.equal(isNothingOwedInvoice({ amountPaid: 0, total: 950 }), false);
+});
+
+test('money taken always counts, and a missing total reads as owed', () => {
+  assert.equal(isNothingOwedInvoice({ amountPaid: 1900, total: 1900 }), false);
+  assert.equal(isNothingOwedInvoice({ amountPaid: 950, total: 950 }), false, 'a code 50% off');
+  assert.equal(isNothingOwedInvoice({ amountPaid: 1900, total: 0 }), false, 'whatever the total says');
+  // How every invoice was treated before the rule, so a malformed payload can
+  // never un-count a real payment.
+  for (const total of [null, undefined, Number.NaN]) {
+    assert.equal(isNothingOwedInvoice({ amountPaid: 0, total }), false, `total=${total}`);
+  }
+  for (const amountPaid of [null, undefined]) {
+    assert.equal(isNothingOwedInvoice({ amountPaid, total: 0 }), false, `amountPaid=${amountPaid}`);
+  }
+});
+
+// maybeStampFirstPayment needs the database and Stripe, so this replays its two
+// exclusions over one member's paid invoices, in order, and keeps what it
+// writes: the per-subscription pointer the admin chart reads
+// (users.last_paid_subscription_id / last_paid_invoice_at), and the
+// once-per-account first payment, which stamps users.first_payment_at, writes
+// the stripe_first_payment row and fires the SubscriptionPaid funnel event and
+// the ad-platform purchase, all behind one claim. The wiring test below pins the
+// route to the same order. `previousRule` drops the discount exclusion: before
+// it, only the $0 invoice opening a subscription was left out.
+type PaidInvoice = { billingReason: string; amountPaid: number; total: number };
+
+function replayPaidInvoices(subId: string, invoices: PaidInvoice[], opts: { previousRule?: boolean } = {}) {
+  let lastPaidSubscriptionId: string | null = null;
+  let lastPaidInvoiceAt: string | null = null;
+  // Which invoice was the first payment, by position.
+  let firstPaymentOn: number | null = null;
+  for (const [i, invoice] of invoices.entries()) {
+    if (invoice.billingReason === 'subscription_create' && invoice.amountPaid === 0) continue;
+    if (!opts.previousRule && isNothingOwedInvoice(invoice)) continue;
+    lastPaidSubscriptionId = subId;
+    lastPaidInvoiceAt = new Date(Date.UTC(2026, i, 1)).toISOString();
+    firstPaymentOn ??= i;
+  }
+  return { lastPaidSubscriptionId, lastPaidInvoiceAt, firstPaymentOn };
+}
+
+// The admin chart's line for an `active` member after those invoices.
+const chartLine = (
+  replay: ReturnType<typeof replayPaidInvoices>,
+  member: { subId: string; tier: string; openedFree: boolean },
+) =>
+  classifySubscriberBucket({
+    subscriptionStatus: 'active',
+    tier: member.tier,
+    paymentGraceReason: null,
+    stripeSubscriptionId: member.subId,
+    lastPaidSubscriptionId: replay.lastPaidSubscriptionId,
+    lastPaidInvoiceAt: replay.lastPaidInvoiceAt,
+    // Stamped by recordFreeFirstPeriod for a subscription that opened on a $0
+    // invoice with no trial.
+    freeFirstPeriodSubscriptionId: member.openedFree ? member.subId : null,
+  }).bucket;
+
+test('a code 100% off for three months counts nothing until the first real charge', () => {
+  // Pro monthly at $59, paid up front with the code: the opening invoice is the
+  // free first period, and the code covers the next two renewals as well.
+  const invoices: PaidInvoice[] = [
+    { billingReason: 'subscription_create', amountPaid: 0, total: 0 },
+    { billingReason: 'subscription_cycle', amountPaid: 0, total: 0 },
+    { billingReason: 'subscription_cycle', amountPaid: 0, total: 0 },
+    { billingReason: 'subscription_cycle', amountPaid: 5900, total: 5900 },
+  ];
+  const member = { subId: 'sub_promo', tier: 'pro', openedFree: true };
+
+  for (const settled of [1, 2, 3]) {
+    const replay = replayPaidInvoices(member.subId, invoices.slice(0, settled));
+    assert.equal(replay.firstPaymentOn, null, `no first payment after ${settled} free invoice(s)`);
+    assert.equal(chartLine(replay, member), 'freeTrial', `still on Free Trial after ${settled}`);
+  }
+
+  const charged = replayPaidInvoices(member.subId, invoices);
+  assert.equal(charged.firstPaymentOn, 3, 'the $59 is the first payment');
+  assert.equal(chartLine(charged, member), 'fullSubscriber');
+
+  // What this replaced: the first $0 renewal was the first payment.
+  const before = replayPaidInvoices(member.subId, invoices.slice(0, 2), { previousRule: true });
+  assert.equal(before.firstPaymentOn, 1);
+  assert.equal(chartLine(before, member), 'fullSubscriber');
+});
+
+test('a referred trial whose first month is free counts nothing until the first real charge', () => {
+  // Basic monthly at $19: a seven-day trial, then the refer-a-friend first
+  // month free, which lands on the invoice that ends the trial.
+  const invoices: PaidInvoice[] = [
+    { billingReason: 'subscription_create', amountPaid: 0, total: 0 },
+    { billingReason: 'subscription_cycle', amountPaid: 0, total: 0 },
+    { billingReason: 'subscription_cycle', amountPaid: 1900, total: 1900 },
+  ];
+  const member = { subId: 'sub_referred', tier: 'basic', openedFree: false };
+
+  const freeMonth = replayPaidInvoices(member.subId, invoices.slice(0, 2));
+  assert.equal(freeMonth.firstPaymentOn, null);
+  // Not promoted. They wait on Converting rather than Free Trial: only a
+  // subscription that opened without a trial is marked as a free first period,
+  // and the member reminders read that marker, so it is left as it is.
+  assert.equal(chartLine(freeMonth, member), 'converting');
+
+  const charged = replayPaidInvoices(member.subId, invoices);
+  assert.equal(charged.firstPaymentOn, 2, 'the $19 is the first payment');
+  assert.equal(chartLine(charged, member), 'fullSubscriber');
+});
+
+test('a conversion paid with banked referral credit counts exactly as before', () => {
+  // Basic monthly at $19: a trial, then a first invoice that the member's
+  // banked referral free month paid from their customer balance.
+  const invoices: PaidInvoice[] = [
+    { billingReason: 'subscription_create', amountPaid: 0, total: 0 },
+    { billingReason: 'subscription_cycle', amountPaid: 0, total: 1900 },
+  ];
+  const member = { subId: 'sub_credit', tier: 'basic', openedFree: false };
+
+  const now = replayPaidInvoices(member.subId, invoices);
+  assert.deepEqual(now, replayPaidInvoices(member.subId, invoices, { previousRule: true }));
+  assert.equal(now.firstPaymentOn, 1, 'the credit-paid conversion is the first payment');
+  assert.equal(chartLine(now, member), 'fullSubscriber');
+});
+
+const webhookRoute = () =>
+  readFileSync(new URL('../app/api/webhooks/stripe/route.ts', import.meta.url), 'utf8');
+
+test('the webhook leaves a discount-covered invoice out before stamping anything', () => {
+  // maybeStampFirstPayment can't run here (database + Stripe), so pin its order:
+  // the skip sits after the opening invoice is decided and before every write.
+  const src = webhookRoute();
+  const start = src.indexOf('async function maybeStampFirstPayment(');
+  assert.ok(start >= 0, 'maybeStampFirstPayment is in the route');
+  const body = src.slice(start, src.indexOf('\n}\n', start));
+  const at = (needle: string) => {
+    const i = body.indexOf(needle);
+    assert.ok(i >= 0, `maybeStampFirstPayment no longer contains: ${needle}`);
+    return i;
+  };
+  const skip = at('if (isNothingOwedInvoice({ amountPaid: invoice.amount_paid, total: invoice.total })) return;');
+  assert.ok(at('recordFreeFirstPeriod(') < skip, 'the opening invoice is decided first');
+  for (const write of [
+    'stampSubscriptionPayment(user, subId)',
+    'SET first_payment_at = ?',
+    "type: 'stripe_first_payment'",
+    'TelemetryEvent.SubscriptionPaid',
+    'captureTwitterConversion(',
+  ]) {
+    assert.ok(skip < at(write), `${write} comes after the skip`);
+  }
+});
+
+test('every paid-invoice row records its total, after the fields already read', () => {
+  assert.match(
+    webhookRoute(),
+    /price=\$\{paidUser\.stripe_price_id \?\? 'unknown'\} total=\$\{invoice\.total \?\? 'unknown'\}`/,
+  );
+  // And the readers parse a row with it exactly as one without.
+  const opening = invoicePaid({ sub: 'sub_free', amount: 0, reason: 'subscription_create', total: 0 });
+  assert.equal(isSubscriptionPaymentEvidence('stripe_invoice_paid', opening), false);
+  assert.equal(
+    isSubscriptionPaymentEvidence('stripe_invoice_paid', invoicePaid({ amount: 0, total: 1900 })),
+    true,
+  );
+  assert.equal(
+    isPaidUpFrontSignup('stripe_invoice_paid', invoicePaid({ reason: 'subscription_create', amount: 5900, total: 5900 })),
+    true,
+  );
+  assert.deepEqual(
+    freeFirstPeriodsFromAudit([{ userId: 'u_free', type: 'stripe_invoice_paid', message: opening }], new Set()),
+    [{ userId: 'u_free', subId: 'sub_free' }],
+  );
+});
+
+// ── Has the conversion invoice settled ─────────────────────────────────────
+// The cancellation acknowledgment asks this rather than "has money moved": a
+// member whose trial ended into a free month, and who cancels then, has no
+// charge in flight (conversionChargeInFlight in the Stripe webhook route).
+
+test('with only the opening invoice on record, the conversion has not settled', () => {
+  assert.equal(hasPaidInvoiceAfterOpening('sub_1', []), false);
+  assert.equal(
+    hasPaidInvoiceAfterOpening('sub_1', [invoicePaid({ amount: 0, reason: 'subscription_create', total: 0 })]),
+    false,
+  );
+});
+
+test('a settled conversion invoice counts, whatever it came to', () => {
+  const opening = invoicePaid({ id: 'in_open', amount: 0, reason: 'subscription_create', total: 0 });
+  const settled = (over: { amount?: number; total?: number }) =>
+    hasPaidInvoiceAfterOpening('sub_1', [opening, invoicePaid({ id: 'in_conv', ...over })]);
+  assert.equal(settled({ amount: 0, total: 0 }), true, 'a discount covered it');
+  assert.equal(settled({ amount: 0, total: 1900 }), true, 'credit paid it');
+  assert.equal(settled({ amount: 1900, total: 1900 }), true, 'the card paid it');
+  assert.equal(settled({ amount: 0 }), true, 'a row written before total= was added');
+});
+
+test("another subscription's invoices say nothing about this one", () => {
+  assert.equal(hasPaidInvoiceAfterOpening('sub_1', [invoicePaid({ sub: 'sub_old' })]), false);
+  assert.equal(
+    hasPaidInvoiceAfterOpening('sub_1', [invoicePaid({ sub: 'sub_12' })]),
+    false,
+    'an id that starts with this one',
+  );
+});
+
+test('the cancellation acknowledgment reads the paid-invoice rows when the pointer says in flight', () => {
+  const src = webhookRoute();
+  assert.match(src, /conversionChargePending: conversionChargeInFlight\(user, subscription\),/);
+  const start = src.indexOf('function conversionChargeInFlight(');
+  assert.ok(start >= 0, 'conversionChargeInFlight is in the route');
+  const body = src.slice(start, src.indexOf('\n}\n', start));
+  assert.ok(body.indexOf('if (!inFlight) return false;') < body.indexOf('hasPaidInvoiceAfterOpening('));
 });
 
 // ── The ledger, end to end ─────────────────────────────────────────────────

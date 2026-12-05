@@ -67,6 +67,13 @@ function isZeroOpeningInvoice(message: string): boolean {
  * Whether one audit row proves a payment cleared on the subscription it names.
  * Anything outside SUBSCRIPTION_PAYMENT_AUDIT_TYPES is not payment evidence, so
  * a widened query can never smuggle another event type in.
+ *
+ * Looser than the webhook in one respect. A later invoice settled at $0 counts
+ * here whether account credit paid it (a month bought) or a discount covered it
+ * in full (nothing bought, see isNothingOwedInvoice below): the row's `amount=`
+ * cannot tell the two apart, and only rows written since `total=` was added to
+ * it carry what would. maybeStampFirstPayment reads the invoice itself and
+ * counts only the first.
  */
 export function isSubscriptionPaymentEvidence(type: string, message: string): boolean {
   // Already filtered at write time by maybeStampFirstPayment, which applies the
@@ -74,6 +81,69 @@ export function isSubscriptionPaymentEvidence(type: string, message: string): bo
   if (type === 'stripe_first_payment') return true;
   if (type !== 'stripe_invoice_paid') return false;
   return !isZeroOpeningInvoice(message);
+}
+
+/**
+ * Whether a paid invoice owed nothing: it settled at $0 because a discount
+ * covered all of it, so nothing was bought.
+ *
+ * Asked by maybeStampFirstPayment in the Stripe webhook route of every paid
+ * subscription invoice after the $0 one that opens a subscription (which is
+ * excluded on its own terms above). Two kinds of invoice settle at
+ * amount_paid = 0 there, and only one of them is a payment:
+ *   - Paid from ACCOUNT CREDIT, a banked referral free month for instance. The
+ *     invoice bills the plan's price and Stripe settles it from the customer
+ *     balance. The month was bought, just not with the member's card, so it
+ *     counts.
+ *   - Covered by a DISCOUNT: a promotion code 100% off for several months, or
+ *     the refer-a-friend first month free, which on the trial plan lands on the
+ *     first invoice after the trial. Nothing was bought, so it must not stamp a
+ *     first payment, report a purchase to the funnel or the ad platform, or
+ *     move the member onto Full Subscriber.
+ *
+ * `total` tells them apart. Stripe defines it as the total after discounts and
+ * taxes, and applies account credit after it, up to it: the same in acacia
+ * (the version core/stripe.ts pins) and in basil and later (the version webhook
+ * events are rendered in). So credit leaves it at the price, and a discount
+ * covering everything takes it to 0. Below 0 (proration credit for unused time
+ * exceeding the charge) owed nothing either.
+ *
+ * Money taken always counts, whatever the total. A total that is missing or not
+ * a number reads as owed, which is how every invoice was treated before this
+ * rule, so a malformed payload can never un-count a real payment.
+ */
+export function isNothingOwedInvoice(input: {
+  amountPaid: number | null | undefined;
+  total: number | null | undefined;
+}): boolean {
+  if (input.amountPaid !== 0) return false;
+  return typeof input.total === 'number' && Number.isFinite(input.total) && input.total <= 0;
+}
+
+/**
+ * Whether an invoice after the one that opened it has been paid on this
+ * subscription, whatever it came to, read from the member's
+ * `stripe_invoice_paid` audit messages.
+ *
+ * users.last_paid_subscription_id cannot answer this. The webhook moves it only
+ * for an invoice that bought something, so it stays put when a discount covers
+ * a trial's first invoice in full. The cancellation acknowledgment still has to
+ * know that invoice has SETTLED: a member who cancels after it has no charge in
+ * flight, and telling them a payment "will go through shortly" would be false
+ * (hasConversionChargeInFlight in core/trialDunning.ts). The $0 invoice that
+ * opens the subscription is left out, as isSubscriptionPaymentEvidence leaves
+ * it out: a trial has one from its first minute.
+ */
+export function hasPaidInvoiceAfterOpening(
+  subscriptionId: string,
+  invoicePaidMessages: ReadonlyArray<string>,
+): boolean {
+  // The writer's own phrase, and the space after the id, so an id that is a
+  // prefix of another cannot match it.
+  const marker = `paid for sub ${subscriptionId} `;
+  return invoicePaidMessages.some(
+    (message) => message.includes(marker) && isSubscriptionPaymentEvidence('stripe_invoice_paid', message),
+  );
 }
 
 /**
@@ -146,7 +216,10 @@ export function isPaidUpFrontSignup(type: string, message: string): boolean {
 
 /**
  * Whether a paid invoice for `invoiceSubscriptionId` should move this member's
- * users.last_paid_subscription_id pointer.
+ * users.last_paid_subscription_id pointer. Only ever asked of an invoice that
+ * bought something: maybeStampFirstPayment returns before this for the $0
+ * invoice opening a subscription and for one a discount covered in full
+ * (isNothingOwedInvoice above).
  *
  * Almost always yes. The pointer is what tells Full Subscriber from Converting,
  * and it is deliberately NOT cleared when the subscription changes: `invoice.paid`

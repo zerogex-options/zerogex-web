@@ -60,6 +60,10 @@ export type SubscriberBucketInput = {
   // of that first real charge reads as Trial Grace. Left on Converting, they
   // sat there for the whole free month and the ledger's fallback window then
   // promoted them to Full Subscriber two days in, with no money ever taken.
+  // "Clears" means bought something: a later renewal a discount covered in full
+  // (a code 100% off for several months) settles at $0 and never moves the
+  // paid pointer (maybeStampFirstPayment in the Stripe webhook route), so they
+  // stay here through every free period, not just the first.
   //
   // A POINTER, compared with stripeSubscriptionId like the pair above, so it
   // speaks only for the subscription the member is on now. REQUIRED, with no

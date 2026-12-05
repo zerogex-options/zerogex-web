@@ -94,7 +94,12 @@ import {
   isWithinTrialConversionWindow,
 } from '@/core/trialDunning';
 import { subscriptionPaidAt } from '@/core/subscriberBucket';
-import { acceptsSubscriptionPaymentStamp, isFreeFirstPeriodInvoice } from '@/core/subscriptionPayments';
+import {
+  acceptsSubscriptionPaymentStamp,
+  hasPaidInvoiceAfterOpening,
+  isFreeFirstPeriodInvoice,
+  isNothingOwedInvoice,
+} from '@/core/subscriptionPayments';
 import { derivePauseState } from '@/core/subscriptionPause';
 import { classifyPaymentSetup, paymentSetupGateApplies } from '@/core/paymentSetup';
 import { formatCancellationReasonSuffix } from '@/core/cancellationReason';
@@ -1408,22 +1413,8 @@ async function syncSubscriptionToUser(
     // Did they cancel after their trial expired but before Stripe finalized the
     // draft cycle invoice? Then a charge lands on them within the hour and the
     // acknowledgment has to say so — `user` is still the PRE-UPDATE row here,
-    // which is what we want: first_payment_at as it stood when they canceled.
-    conversionChargePending: hasConversionChargeInFlight({
-      status: subscription.status,
-      trialEndUnix: typeof subscription.trial_end === 'number' ? subscription.trial_end : null,
-      // Per-SUBSCRIPTION, asked about the subscription being canceled. Reading
-      // the account-scoped first_payment_at here silently disarmed this for
-      // every returning member: they carry a non-null value in from an earlier
-      // subscription, so a reactivated member canceling inside the conversion
-      // hour was told "nothing changes yet on your end" and then charged.
-      subscriptionPaidAtIso: subscriptionPaidAt({
-        stripeSubscriptionId: subscription.id,
-        lastPaidSubscriptionId: user.last_paid_subscription_id,
-        lastPaidInvoiceAt: user.last_paid_invoice_at,
-      }),
-      nowMs: Date.now(),
-    }),
+    // which is what we want: the payment record as it stood when they canceled.
+    conversionChargePending: conversionChargeInFlight(user, subscription),
     // Stripe attaches the portal cancellation survey (feedback + free-text
     // comment) here; captured into the audit message so the "why" is queryable.
     cancellationDetails: subscription.cancellation_details,
@@ -1441,6 +1432,51 @@ async function syncSubscriptionToUser(
     newStatus: subscription.status,
     subscriptionId: subscription.id,
   });
+}
+
+// Is the trial-conversion charge on `subscription` still in flight as this
+// member cancels? The cancellation acknowledgment has to disclose one up front
+// (hasConversionChargeInFlight in core/trialDunning.ts).
+//
+// Per-SUBSCRIPTION, asked about the subscription being canceled. Reading the
+// account-scoped first_payment_at here silently disarmed this for every
+// returning member: they carry a non-null value in from an earlier
+// subscription, so a reactivated member canceling inside the conversion hour
+// was told "nothing changes yet on your end" and then charged.
+//
+// The pointer records an invoice that BOUGHT something, which is not quite the
+// question. When a discount covers a trial's first invoice in full (the
+// refer-a-friend first month free lands exactly there), that invoice settles at
+// $0 and leaves the pointer alone (maybeStampFirstPayment), yet nothing is in
+// flight, and "the payment ... will go through shortly" would be false. So when
+// the pointer alone says in flight, the member's paid-invoice audit rows get the
+// last word (hasPaidInvoiceAfterOpening). That is rare (active, within two days
+// of the trial's end, nothing bought yet), so an ordinary sync never reads the
+// audit table. If the read fails the answer stays "in flight": disclosing a
+// charge that turns out to be $0 is the cheaper of the two mistakes.
+function conversionChargeInFlight(user: UserRow, subscription: Stripe.Subscription): boolean {
+  const inFlight = hasConversionChargeInFlight({
+    status: subscription.status,
+    trialEndUnix: typeof subscription.trial_end === 'number' ? subscription.trial_end : null,
+    subscriptionPaidAtIso: subscriptionPaidAt({
+      stripeSubscriptionId: subscription.id,
+      lastPaidSubscriptionId: user.last_paid_subscription_id,
+      lastPaidInvoiceAt: user.last_paid_invoice_at,
+    }),
+    nowMs: Date.now(),
+  });
+  if (!inFlight) return false;
+  try {
+    const rows = getDb()
+      .prepare(`SELECT message FROM audit_events WHERE type = 'stripe_invoice_paid' AND user_id = ?`)
+      .all(user.id) as Array<{ message: string }>;
+    return !hasPaidInvoiceAfterOpening(
+      subscription.id,
+      rows.map((row) => row.message),
+    );
+  } catch {
+    return true;
+  }
 }
 
 // Fires the cancellation acknowledgment email on the 0→1 transition of
@@ -1543,7 +1579,10 @@ async function maybeProcessReferral(user: UserRow, subscription: Stripe.Subscrip
     // for every referred trial whose card then declined, with nothing to undo
     // it: a self-referral farm on prepaid cards. Here it runs only once this
     // subscription has a paid invoice on record; otherwise invoice.paid runs
-    // it when the charge clears (maybeRewardReferrerOnPaidInvoice).
+    // it when the charge clears (maybeRewardReferrerOnPaidInvoice). An invoice
+    // a discount covered in full is not on that record (maybeStampFirstPayment),
+    // so a referee whose trial ends into their own free month earns the
+    // referrer nothing until their first real charge.
     const paid = subscriptionPaidAt({
       stripeSubscriptionId: subscription.id,
       lastPaidSubscriptionId: user.last_paid_subscription_id,
@@ -1803,8 +1842,9 @@ async function maybeSendPaidWelcomeEmail(
 
 // Point users.last_paid_subscription_id at the subscription this invoice was
 // paid on. Unlike first_payment_at there is no at-most-once gate: every paid
-// invoice re-points it, so a member moving to a new subscription is carried
-// across by their first payment on it rather than by a separate clearing step.
+// invoice that bought something re-points it (maybeStampFirstPayment decides
+// which do), so a member moving to a new subscription is carried across by
+// their first payment on it rather than by a separate clearing step.
 //
 // Not clearing is the whole design. `invoice.paid` and
 // `customer.subscription.created` arrive in no guaranteed order, so a scheme
@@ -1901,14 +1941,23 @@ function recordFreeFirstPeriod(invoice: Stripe.Invoice, customerId: string, subI
 // the funnel event, the ad-platform purchase conversion — has to key off a paid
 // invoice instead, or it counts the trials that are about to decline.
 //
-// Which invoices count: any paid SUBSCRIPTION invoice except a $0 one that opens
-// the subscription. That is the invoice Stripe raises to open a trial, and also
-// the first invoice of a plan paid up front when a discount covers the whole
-// first period (the refer-a-friend first month free, a 100%-off code): no money
-// moved on either, and the second is recorded separately as a free first period
-// (recordFreeFirstPeriod above). A conversion invoice fully covered by a banked
-// referral credit settles at $0 and still counts — the month was bought, just
-// not with the member's card.
+// Which invoices count: any paid SUBSCRIPTION invoice that bought something,
+// with real money or with account credit. Two kinds do not:
+//   - A $0 invoice that OPENS the subscription. That is the invoice Stripe
+//     raises to open a trial, and also the first invoice of a plan paid up front
+//     when a discount covers the whole first period (the refer-a-friend first
+//     month free, a 100%-off code): no money moved on either, and the second is
+//     recorded separately as a free first period (recordFreeFirstPeriod above).
+//   - A later invoice a discount covered in full, so $0 was owed: each renewal
+//     inside a promotion code that is 100% off for several months, or a trial's
+//     first invoice when the refer-a-friend first month free lands on it. The
+//     member has still paid nothing. Counting it reported a purchase to the ad
+//     platform and the funnel and moved the member onto Full Subscriber, with
+//     no money taken. The first real charge after it is the one that counts.
+// A conversion invoice fully covered by a banked referral credit also settles
+// at $0, but it still counts: it bills the plan's price and the credit pays it,
+// so the month was bought, just not with the member's card. The invoice's total
+// is what separates the two (isNothingOwedInvoice, core/subscriptionPayments.ts).
 //
 // The CAS UPDATE (NULL -> stamp) makes this exactly-once per account no matter
 // how many renewals land or how often Stripe redelivers, which is also what
@@ -1927,13 +1976,22 @@ async function maybeStampFirstPayment(invoice: Stripe.Invoice): Promise<void> {
     return;
   }
 
+  // Covered in full by a discount: nothing was bought, so nothing below
+  // applies, the per-subscription pointer included. The pointer is what puts a
+  // member on Full Subscriber, so moving it here is what promoted someone in
+  // the middle of a free stretch. The cancellation acknowledgment, which needs
+  // to know the invoice SETTLED rather than that money moved, reads the
+  // stripe_invoice_paid row the invoice.paid case writes for every paid invoice
+  // instead (conversionChargeInFlight).
+  if (isNothingOwedInvoice({ amountPaid: invoice.amount_paid, total: invoice.total })) return;
+
   const user = findUserByCustomerId(customerId);
   if (!user) return;
 
   // Per-SUBSCRIPTION record, written FIRST and deliberately above the
   // once-per-account short-circuit below — a returning member's second
   // subscription never reaches that line, which is exactly the case this
-  // exists for. Same invoice, same trial-opening exclusion, different question:
+  // exists for. Same invoice, same two exclusions above, different question:
   // "has THIS subscription been charged", which decides Full Subscriber vs
   // Converting on the admin chart.
   stampSubscriptionPayment(user, subId);
@@ -2944,11 +3002,16 @@ export async function POST(request: NextRequest) {
         const paidSubId = readInvoiceSubscriptionId(invoice);
         if (paidUser && paidSubId) {
           const periodEnd = readInvoicePeriodEndUnix(invoice);
+          // `total` (after discounts, before account credit) goes LAST, after
+          // every field the readers already parse. It is what tells a $0
+          // invoice a discount covered from one account credit paid
+          // (isNothingOwedInvoice in core/subscriptionPayments.ts), which
+          // `amount=` alone cannot.
           logAudit({
             type: 'stripe_invoice_paid',
             userId: paidUser.id,
             email: paidUser.email,
-            message: `Invoice ${invoice.id} paid for sub ${paidSubId} amount=${invoice.amount_paid} billing_reason=${invoice.billing_reason ?? 'unknown'} period_end=${periodEnd ?? 'unknown'} price=${paidUser.stripe_price_id ?? 'unknown'}`,
+            message: `Invoice ${invoice.id} paid for sub ${paidSubId} amount=${invoice.amount_paid} billing_reason=${invoice.billing_reason ?? 'unknown'} period_end=${periodEnd ?? 'unknown'} price=${paidUser.stripe_price_id ?? 'unknown'} total=${invoice.total ?? 'unknown'}`,
           });
         }
         // The money arrived after all: close out every declined attempt on this
